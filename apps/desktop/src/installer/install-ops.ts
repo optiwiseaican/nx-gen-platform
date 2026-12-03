@@ -168,11 +168,14 @@ export class Installation implements InstallOps {
     // The folder is removed only when it is an NxGen program folder and holds no records.
     if (norm(dir).length <= 3 || w.dirname(norm(dir)) === norm(dir)) throw new Error(`${dir} is a drive root`);
     if (norm(this.dataDir) === norm(dir) || norm(this.dataDir).startsWith(norm(dir) + w.sep)) throw new Error(`The data folder (${this.dataDir}) is inside the program folder; nothing was removed`);
-    if (!existsSync(path.join(dir, this.win ? 'NxGen.exe' : 'NxGen')) || !existsSync(path.join(dir, 'resources')))
+    // NxGen.exe may already be gone when an earlier attempt was interrupted part-way: the rest still identifies it.
+    const marks = [this.win ? 'NxGen.exe' : 'NxGen', path.join('resources', 'app.asar'), path.join('resources', 'server'), 'Uninstall NxGen.exe'];
+    if (!marks.some((m) => existsSync(path.join(dir, m))))
       throw new Error(`${dir} does not look like an NxGen program folder. Uninstall NxGen in Windows Settings → Apps, then run the setup again.`);
     // Not with the earlier setup's own uninstaller: it closes every running NxGen.exe, and this installer is one.
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
-    if (existsSync(path.join(dir, this.win ? 'NxGen.exe' : 'NxGen'))) throw new Error(`${dir} could not be removed: a file in it is in use. Close NxGen and run the setup again.`);
+    // Electron reads app.asar as a folder and would try to "rmdir" it: it must be removed as the file it is.
+    await withoutAsar(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }));
+    if (existsSync(dir)) throw new Error(`${dir} could not be removed: a file in it is in use. Close NxGen and run the setup again.`);
     // The earlier setup's entry in Windows "Apps" (ours is written later under its own name).
     const key = this.o.existing?.registryKey;
     if (this.win && key && /\\Uninstall\\[^\\]+$/i.test(key) && key.toLowerCase() !== UNINSTALL_KEY.toLowerCase())
@@ -227,7 +230,7 @@ export class Installation implements InstallOps {
   async removeProgram(): Promise<void> {
     // Only what this run put there: a folder that already held files before is left alone.
     if (this.programExisted) return;
-    rmSync(this.o.locations.application, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+    await withoutAsar(() => rmSync(this.o.locations.application, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }));
   }
 
   async createFolders(): Promise<string> {

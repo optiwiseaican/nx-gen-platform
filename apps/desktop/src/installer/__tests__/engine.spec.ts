@@ -134,6 +134,12 @@ describe('installation on disk', () => {
     expect(existsSync(join(locations.backup, 'pre-upgrade-NXI-2026-UPG001', 'database', 'PG_VERSION'))).toBe(true);
     expect(await i.removeOldProgram()).toMatch(/records untouched/);
     expect(existsSync(old)).toBe(false);
+
+    // Left half-removed by an interrupted attempt (NxGen.exe already gone): still recognised and removed.
+    mkdirSync(join(old, 'resources'), { recursive: true });
+    writeFileSync(join(old, 'resources', 'app.asar'), 'archive');
+    expect(await i.removeOldProgram()).toMatch(/records untouched/);
+    expect(existsSync(old)).toBe(false);
     expect(existsSync(join(locations.data, 'database', 'PG_VERSION'))).toBe(true);
 
     // A folder that is not an NxGen program, or that holds the data folder, is refused.
