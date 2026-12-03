@@ -28,8 +28,8 @@ export function buildPlan(choices: InstallerChoices, scan: ScanResult, migration
   add(type === 'REPAIR' ? 'Replace damaged NxGen program files' : type === 'UPGRADE' ? 'Replace the NxGen program files' : 'Copy the NxGen application', choices.locations.application);
   if (type === 'NEW') {
     add('Create the controlled-data and backup folders', `${choices.locations.data}; ${choices.locations.backup}`);
-    add('Apply folder permissions', 'Administrators: full control; users: as the Security Baseline report states');
-    add('Record the installation locations', 'install.json in the controlled-data folder');
+    add('Apply folder permissions', 'Users group: modify, as with the standard setup; stated in the Security Baseline report');
+    add('Record the installation locations', 'install.json, where NxGen looks for its folders');
   }
   if (installs('DATABASE_ENGINE')) {
     add('Create the NxGen database engine', 'PostgreSQL 16 cluster, random password, 127.0.0.1:47811 only');

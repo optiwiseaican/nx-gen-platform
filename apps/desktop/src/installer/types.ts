@@ -152,3 +152,76 @@ export interface InstallerApi {
   plan(choices: InstallerChoices, scan: ScanResult): Promise<InstallationPlan>;
   quit(): Promise<void>;
 }
+
+// ---- Screens 9–12: installing, verification, evidence, complete ---------------------------------
+
+export type StepState = 'PENDING' | 'RUNNING' | 'DONE' | 'WARNING' | 'SKIPPED' | 'FAILED';
+
+export interface InstallStep {
+  id: string;
+  label: string;
+  state: StepState;
+  /** What was done, or why it failed. */
+  detail?: string;
+}
+
+export interface InstallProgress {
+  state: 'RUNNING' | 'DONE' | 'FAILED';
+  steps: InstallStep[];
+  startedAt: string;
+  finishedAt: string | null;
+  warnings: number;
+  errors: number;
+  /** The failed step's message. */
+  error?: string;
+  /** After a failure: what this run had created was removed again (records are never removed). */
+  rolledBack?: boolean;
+  logFile: string | null;
+}
+
+export interface VerificationItem {
+  label: string;
+  status: CheckStatus;
+  detail?: string;
+}
+
+export interface VerificationGroup {
+  id: 'FILES' | 'DATABASE' | 'SECURITY' | 'SERVICES';
+  title: string;
+  items: VerificationItem[];
+}
+
+export interface InstallationVerificationReport {
+  verifiedAt: string;
+  groups: VerificationGroup[];
+  result: 'PASS' | 'PASS_WITH_WARNING' | 'FAIL';
+  platformInstanceId: string | null;
+}
+
+export interface EvidenceFile {
+  file: string;
+  title: string;
+  size: number;
+  sha256: string;
+}
+
+export interface EvidencePackage {
+  dir: string;
+  files: EvidenceFile[];
+  /** Every file re-read from disk and compared with the evidence manifest. */
+  integrity: 'VERIFIED' | 'FAILED';
+}
+
+export interface InstallerApi2 {
+  install(choices: InstallerChoices, scan: ScanResult): Promise<InstallProgress>;
+  onInstallProgress(listener: (p: InstallProgress) => void): () => void;
+  verifyInstallation(): Promise<InstallationVerificationReport>;
+  generateEvidence(): Promise<EvidencePackage>;
+  /** Copies the evidence folder to a folder the user picks (a USB stick); the new folder's path. */
+  exportEvidence(): Promise<string | null>;
+  openInstallationReport(): Promise<void>;
+  /** Saves the activation key for NxGen's first start; an error message when the key is malformed. */
+  saveActivationKey(key: string): Promise<string | null>;
+  /** Stops what the installer started, optionally opens NxGen, and closes the installer. */
+  finish(startNxGen: boolean): Promise<void>;
+}

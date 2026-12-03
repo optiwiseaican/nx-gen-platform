@@ -1,10 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { InstallerApi, ScanProgress } from './installer/types';
+import type { InstallerApi, InstallerApi2, InstallProgress, ScanProgress } from './installer/types';
 
 // The wizard screens see exactly this API as window.installer; every call is handled in wizard.ts.
 const call = <T>(name: string, ...args: unknown[]) => ipcRenderer.invoke(`installer:${name}`, ...args) as Promise<T>;
 
-const api: InstallerApi & { lockedLocations: (type: string) => Promise<unknown>; platform: NodeJS.Platform } = {
+const api: InstallerApi & InstallerApi2 & { lockedLocations: (type: string) => Promise<unknown>; platform: NodeJS.Platform } = {
   platform: process.platform,
   getContext: () => call('getContext'),
   verifyPackage: () => call('verifyPackage'),
@@ -19,6 +19,18 @@ const api: InstallerApi & { lockedLocations: (type: string) => Promise<unknown>;
   },
   exportReadiness: (scan, choices) => call('exportReadiness', scan, choices),
   plan: (choices, scan) => call('plan', choices, scan),
+  install: (choices, scan) => call('install', choices, scan),
+  onInstallProgress: (listener) => {
+    const handler = (_e: unknown, p: InstallProgress) => listener(p);
+    ipcRenderer.on('installer:installProgress', handler);
+    return () => ipcRenderer.removeListener('installer:installProgress', handler);
+  },
+  verifyInstallation: () => call('verifyInstallation'),
+  generateEvidence: () => call('generateEvidence'),
+  exportEvidence: () => call('exportEvidence'),
+  openInstallationReport: () => call('openInstallationReport'),
+  saveActivationKey: (key) => call('saveActivationKey', key),
+  finish: (startNxGen) => call('finish', startNxGen),
   quit: () => call('quit'),
 };
 

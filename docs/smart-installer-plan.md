@@ -167,15 +167,32 @@ without Windows (`apps/desktop/src/installer/checks/*.spec.ts`).
 
 ## 8. Status
 
-**Phase 1 built (27 Nov 2026), not yet run on Windows.** `apps/desktop/src/installer/` (types, host interface,
-checks, locations, plan, manifest sign/verify, package verification, real host, wizard window + IPC) and
-`apps/desktop/installer-ui/` (screens 1–8; 9–12 shown locked). `NxGen --smart-installer` opens it;
-`npm run dev:installer` from the repository. 14 unit tests cover the limits, locations and plan; the screens were
-rendered headless against a mock computer and once for real in Electron on the development Mac. The Windows
-probes (PowerShell: registry, SecurityCenter2, w32tm, powercfg, Get-Volume, Authenticode) compile but have
-only been exercised on macOS, where they report "Unknown" — first run on the lab PC is the next step.
-Assumptions taken while decisions 1–6 are open: publisher "AICAN"; no code signature (shown as a warning);
-IDS peak offered when the package carries it; activation stays at first start (screen 12 not built yet).
+**New installation built end to end (3 Dec 2026); not yet run on Windows.**
+
+- `NxGen-Setup-<v>.exe` is electron-builder's *portable* target used as the stub: it unpacks to a temporary folder
+  showing `build/installer-splash.bmp`, asks for administrator rights and starts NxGen, which sees
+  `PORTABLE_EXECUTABLE_FILE` and opens the wizard. The standard NSIS setup is still built as
+  `NxGen-Standard-Setup-<v>.exe`.
+- Screens 1–12 (`apps/desktop/installer-ui/`). Engine `src/installer/engine.ts` (order, optional steps, rollback)
+  over `install-ops.ts` (copy, folders + permissions, `install.json`, database, identity via the service's installer
+  step, service start = schema, shortcuts, uninstall entry; verification of files / database / security / services),
+  `evidence.ts` (nine JSON documents + evidence manifest, re-read and compared), `uninstall.ts`
+  (`NxGen.exe --uninstall`). The app reads the data folder from `C:\ProgramData\NxGen\install.json`
+  (`service.ts: machineDirectory`).
+- `package.mjs` writes `manifest.json` (SHA-256 of every file) when the unpacked app is final. It is **not signed**
+  on a build PC; the wizard shows publisher and manifest as warnings for such a local build and still checks every file.
+- Tested on the development Mac: 36 unit tests (engine order/rollback, on-disk steps, evidence, uninstall script),
+  and one real run of the engine in a scratch folder (database created, service started, 12 migrations, verification,
+  evidence; a second run reused the data). Windows-only parts never run yet: the stub, PowerShell probes, `icacls`,
+  `reg`, shortcuts, the IDS setup, the uninstall script.
+
+Deliberately different from the earlier sections, for now: rollback never removes the data folder (not even one
+created in the same run); the Visual C++ runtime is not carried, so a missing one is a warning; the activation key is
+asked on screen 12 but the `.nxreq` is still saved in NxGen; evidence is JSON only and not signed with the platform key.
+
+Not built: Upgrade, Repair, silent mode, PDF evidence, release-manifest signing, Windows services and locked-down
+permissions, Authenticode. Assumptions while decisions 1–6 are open: publisher "AICAN"; no code signature (warning);
+IDS peak installed when the package carries it.
 
 ## 9. Phases
 

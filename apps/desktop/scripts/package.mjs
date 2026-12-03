@@ -1,10 +1,14 @@
 // Builds the NxGen desktop app for the computer it runs on:
 //   macOS (Apple Silicon): NxGen.app and a .dmg        npm run package:mac
-//   Windows (x64):         NxGen-Setup-<v>.exe (NSIS)  npm run package:win
+//   Windows (x64):         npm run package:win
+//     NxGen-Setup-<v>.exe           the Smart Installer: a stub that unpacks NxGen and opens its own
+//                                   installation wizard (docs/smart-installer-plan.md)
+//     NxGen-Standard-Setup-<v>.exe  the earlier standard Windows setup (NSIS pages), kept as a fallback
 // Everything is assembled in a temporary folder, so running dev servers are not disturbed.
 // Windows builds must be made on Windows: the camera helper (nxgen-camera.exe, IDS peak) and the
 // service's native modules are built for the machine they are packaged on.
 import { execFileSync } from 'child_process';
+import { createHash } from 'crypto';
 import { build as esbuild } from 'esbuild';
 import { build as electronBuilder } from 'electron-builder';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
@@ -104,6 +108,7 @@ if (target === 'win') {
     idsPeak = join(stage, 'ids-peak');
     mkdirSync(idsPeak);
     cpSync(join(idsDir, ids.setup), join(idsPeak, ids.setup));
+    cpSync(idsConfig, join(idsPeak, 'install.json')); // read by the Smart Installer
     writeFileSync(
       idsNsh,
       [
@@ -138,6 +143,8 @@ const installerUi = join(desktop, 'dist', 'installer-ui');
 if (!existsSync(join(installerUi, 'index.html'))) throw new Error('The Smart Installer screens did not build');
 
 step('App window');
+const buildNumber = process.env.NXGEN_BUILD_NUMBER ?? new Date().toISOString().slice(0, 10).replace(/-/g, '') + '.1';
+
 const appDir = join(stage, 'app');
 await esbuild({
   entryPoints: [join(desktop, 'src', 'main.ts'), join(desktop, 'src', 'preload.ts'), join(desktop, 'src', 'installer-preload.ts')],
@@ -152,10 +159,40 @@ await esbuild({
     // The AICAN License Portal this build activates against (key-only activation); empty → licence files only.
     'process.env.NXGEN_BUILD_PORTAL_URL': JSON.stringify(process.env.NXGEN_LICENSE_PORTAL_URL ?? ''),
     // Shown by the Smart Installer and written into the release manifest.
-    'process.env.NXGEN_BUILD_NUMBER': JSON.stringify(process.env.NXGEN_BUILD_NUMBER ?? new Date().toISOString().slice(0, 10).replace(/-/g, '') + '.1'),
+    'process.env.NXGEN_BUILD_NUMBER': JSON.stringify(buildNumber),
   },
   logLevel: 'warning',
 });
+// The release manifest (master specification §17): every file of the unpacked app with its SHA-256. The Smart
+// Installer checks the package against it before installing and the installed program after. A build made here
+// carries no vendor signature (the AICAN signing key is not on a build PC); the installer says so.
+let manifestWritten = false;
+const writeManifest = (appOutDir) => {
+  const files = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir).sort()) {
+      const full = join(dir, name);
+      const st = statSync(full);
+      if (st.isDirectory()) walk(full);
+      else if (st.isFile()) {
+        const rel = full.slice(appOutDir.length + 1).split(/[\\/]/).join('/');
+        if (rel !== 'manifest.json') files.push({ path: rel, size: st.size, sha256: createHash('sha256').update(readFileSync(full)).digest('hex') });
+      }
+    }
+  };
+  walk(appOutDir);
+  let commit = null;
+  try {
+    commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
+  } catch {
+    commit = null;
+  }
+  const migrations = readdirSync(join(server, 'dist', 'database', 'migrations')).filter((f) => f.endsWith('.sql')).sort();
+  const manifest = { format: 'NXMANIFEST-1', product: 'NxGen Compliance Platform', publisher: 'AICAN', version: '2.0.0', buildNumber, commit, builtAt: new Date().toISOString(), platform: target === 'win' ? 'win32' : 'darwin', files, migrations };
+  writeFileSync(join(appOutDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  console.log(`Release manifest: ${files.length} files`);
+};
+
 const electronVersion = JSON.parse(readFileSync(join(repo, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
 writeFileSync(join(appDir, 'package.json'), JSON.stringify({ name: 'nxgen', productName: 'NxGen', version: '2.0.0', description: 'NxGen Compliance Platform', author: 'AICAN', main: 'main.js' }, null, 2));
 
@@ -184,9 +221,16 @@ const platformConfig =
         },
       }
     : {
-        win: { target: [{ target: 'nsis', arch: ['x64'] }], icon: join(desktop, 'build', 'icon.png') },
-        nsis: {
+        win: { target: [{ target: 'portable', arch: ['x64'] }, { target: 'nsis', arch: ['x64'] }], icon: join(desktop, 'build', 'icon.png') },
+        // NxGen-Setup: unpacks to a temporary folder (showing the splash), starts NxGen there with administrator
+        // rights, and NxGen opens as the Smart Installer (main.ts: PORTABLE_EXECUTABLE_FILE). No Windows setup pages.
+        portable: {
           artifactName: 'NxGen-Setup-${version}.${ext}',
+          requestExecutionLevel: 'admin',
+          splashImage: join(desktop, 'build', 'installer-splash.bmp'),
+        },
+        nsis: {
+          artifactName: 'NxGen-Standard-Setup-${version}.${ext}',
           oneClick: false,
           // For all users of the lab PC (asks for administrator rights once): one database and data folder in
           // C:\ProgramData\NxGen, which installer.nsh opens to every user of the computer.
@@ -198,6 +242,15 @@ const platformConfig =
           shortcutName: 'NxGen',
         },
         afterPack: async ({ appOutDir }) => copyResources(join(appOutDir, 'resources')),
+        // The manifest is written when the first setup file is about to be made: only then is the unpacked app
+        // final (after afterPack, electron-builder still edits NxGen.exe: icon, version, fuses).
+        artifactBuildStarted: async () => {
+          if (manifestWritten) return;
+          const unpacked = join(output, 'win-unpacked');
+          if (!existsSync(join(unpacked, 'NxGen.exe'))) throw new Error(`The unpacked app is not where the manifest expects it: ${unpacked}`);
+          writeManifest(unpacked);
+          manifestWritten = true;
+        },
       };
 await electronBuilder({
   projectDir: appDir,

@@ -190,9 +190,11 @@ describe('installation plan', () => {
   it('lists the real steps for a new installation with every prerequisite', async () => {
     const host = fakeHost({ vcRuntime: async () => ({ installed: false, version: null }) });
     const c = choices();
-    const plan = buildPlan(c, await runScan(host, c, await okLocations(host)), 11);
+    const scan = await runScan(host, c, await okLocations(host));
+    // The package does not carry the Visual C++ runtime: a warning, never a promise to install it.
+    expect(scan.results.find((r) => r.id === 'VC_RUNTIME')).toMatchObject({ status: 'WARNING' });
+    const plan = buildPlan(c, scan, 11);
     expect(plan.steps.map((s) => s.label)).toEqual([
-      'Install the Microsoft Visual C++ runtime',
       'Install the IDS camera software (IDS peak)',
       'Copy the NxGen application',
       'Create the controlled-data and backup folders',
@@ -207,7 +209,7 @@ describe('installation plan', () => {
       'Start NxGen and verify the installation',
       'Generate the installation evidence',
     ]);
-    expect(plan.steps[7].detail).toBe('11 migrations');
+    expect(plan.steps[6].detail).toBe('11 migrations');
     expect(plan.steps.map((s) => s.number)).toEqual(plan.steps.map((_, i) => i + 1));
     expect(plan.willNot).toContain('Delete existing customer files, records or backups');
   });

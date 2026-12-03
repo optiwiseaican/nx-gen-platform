@@ -182,7 +182,9 @@ const PROBES: Probe[] = [
       const vc = await host.vcRuntime();
       if (host.platform !== 'win32') return result(this, 'SOFTWARE', 'INFO', 'Not needed on this platform');
       if (vc.installed) return result(this, 'SOFTWARE', 'PASS', `Installed${vc.version ? ` (${vc.version})` : ''}`, undefined, 'ALREADY_INSTALLED');
-      return result(this, 'SOFTWARE', 'PASS', 'Not installed', 'Needed by the built-in database; included in the package and installed automatically.', 'WILL_INSTALL');
+      if (vc.installed === null) return result(this, 'SOFTWARE', 'INFO', 'Unknown', 'The built-in database needs the Microsoft Visual C++ 2015–2022 runtime (x64).');
+      // Not carried in the package: say so instead of promising to install it.
+      return result(this, 'SOFTWARE', 'WARNING', 'Not installed', 'The built-in database needs the Microsoft Visual C++ 2015–2022 runtime (x64), which this package does not carry. Install vc_redist.x64.exe from Microsoft first; without it the database step can fail.');
     },
   },
   {

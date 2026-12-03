@@ -3,22 +3,28 @@
  * and the typed IPC behind window.installer. Every real action happens here in the main process; the
  * screens only render. Phase 1: screens 1–8 (read-only checks); installing itself is phase 2.
  */
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'fs';
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { spawn } from 'child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import * as path from 'path';
 import { loadShellTrustedKeys } from '../license-check';
-import { machineDirectory } from '../service';
+import { machineDirectory, programDataDirectory } from '../service';
+import { runInstall } from './engine';
+import { evidenceDir, exportEvidence, writeEvidence } from './evidence';
+import { Installation } from './install-ops';
+import { MANIFEST_FILE, parseManifest, withoutAsar } from './manifest';
 import { runScan } from './checks';
 import { checkLocations, defaultLocations, lockedLocations } from './locations';
 import { verifyPackage } from './package-verify';
 import { buildPlan } from './plan';
 import { BUILD_NUMBER, newInstallationId, PRODUCT_NAME, PRODUCT_VERSION, PUBLISHER } from './product';
 import { createRealHost } from './real-host';
-import type { InstallationPlan, InstallerChoices, InstallerContext, LocationReport, Locations, PackageVerification, ScanProgress, ScanResult } from './types';
+import type { EvidencePackage, InstallationPlan, InstallationVerificationReport, InstallerChoices, InstallerContext, InstallProgress, LocationReport, Locations, PackageVerification, ScanProgress, ScanResult } from './types';
 
-/** Steps the wizard can run in this build; 9–12 (install, verify, evidence, complete) are phase 2–3. */
-const AVAILABLE_STEPS = 8;
+/** Without a package to install from (development, macOS) the wizard stops after the plan (screen 8). */
+const PREVIEW_STEPS = 8;
+const ALL_STEPS = 12;
 /** What a fresh installation needs on disk when the package cannot be measured (development). */
 const PAYLOAD_ESTIMATE = 650 * 1024 ** 2;
 
@@ -42,10 +48,23 @@ function folderSize(dir: string): number {
   return total || PAYLOAD_ESTIMATE;
 }
 
-export function openSmartInstaller(options: { configDir: string; localBuild: boolean; uiDir: string; preload: string }): BrowserWindow {
+export function openSmartInstaller(options: { configDir: string; localBuild: boolean; uiDir: string; preload: string; setupFile?: string | null }): BrowserWindow {
+  const setupFile = options.setupFile ?? null;
   const packaged = app.isPackaged;
   const packageDir = packaged ? path.dirname(process.resourcesPath) : null;
   const machineDir = machineDirectory(app.getPath('userData'));
+  // install.json is always in C:\ProgramData\NxGen, wherever the data folder is put.
+  const programDataDir = process.platform === 'win32' ? programDataDirectory() : machineDir;
+  const canInstall = !!packageDir && process.platform === 'win32';
+  // The setup stub's own variables must not reach the NxGen this installer starts.
+  for (const name of Object.keys(process.env)) if (name.startsWith('PORTABLE_EXECUTABLE_')) delete process.env[name];
+  let installation: Installation | null = null;
+  let installing = false;
+  let lastChoices: InstallerChoices | null = null;
+  let lastScan: ScanResult | null = null;
+  let lastProgress: InstallProgress | null = null;
+  let lastVerification: InstallationVerificationReport | null = null;
+  let lastEvidence: EvidencePackage | null = null;
   const host = createRealHost({
     packageDir,
     machineDir,
@@ -53,13 +72,19 @@ export function openSmartInstaller(options: { configDir: string; localBuild: boo
   });
   const trustedKeys = loadShellTrustedKeys(options.configDir, packaged && !options.localBuild);
   const installationId = newInstallationId();
+  const asarOff = process as NodeJS.Process & { noAsar?: boolean };
+  asarOff.noAsar = true; // sizes of the files as they are on disk (app.asar is one file)
   const payloadBytes = packageDir ? folderSize(packageDir) : PAYLOAD_ESTIMATE;
+  asarOff.noAsar = false;
   let context: Promise<InstallerContext> | null = null;
 
   const getContext = () => {
     if (!context)
       context = (async (): Promise<InstallerContext> => {
         const existing = await host.existingNxGen();
+        const defaults = defaultLocations(process.platform, process.env, homedir());
+        // Records left by an earlier installation are reused where they are.
+        if (existing?.dataOnly && existing.dataDir) Object.assign(defaults, { data: existing.dataDir, backup: path.join(existing.dataDir, 'backups') });
         return {
           productName: PRODUCT_NAME,
           version: PRODUCT_VERSION,
@@ -69,9 +94,9 @@ export function openSmartInstaller(options: { configDir: string; localBuild: boo
           platform: process.platform,
           packageDir,
           payloadBytes,
-          defaults: defaultLocations(process.platform, process.env, homedir()),
+          defaults,
           existing,
-          availableSteps: AVAILABLE_STEPS,
+          availableSteps: canInstall ? ALL_STEPS : PREVIEW_STEPS,
         };
       })();
     return context;
@@ -94,7 +119,7 @@ export function openSmartInstaller(options: { configDir: string; localBuild: boo
   const h = <T>(name: string, fn: (...args: never[]) => Promise<T> | T) =>
     ipcMain.handle(`installer:${name}`, (_e, ...args) => fn(...(args as never[])));
   h('getContext', getContext);
-  h('verifyPackage', (): Promise<PackageVerification> => verifyPackage({ packageDir, setupFile: packaged ? process.execPath : null, trustedKeys }));
+  h('verifyPackage', (): Promise<PackageVerification> => withoutAsar(() => verifyPackage({ packageDir, setupFile: setupFile ?? (packaged ? process.execPath : null), trustedKeys, localBuild: options.localBuild })));
   h('checkLocations', async (locations: Locations): Promise<LocationReport> => {
     const ctx = await getContext();
     return checkLocations(host, locations, ctx.payloadBytes, 'NEW', ctx.existing);
@@ -140,12 +165,95 @@ export function openSmartInstaller(options: { configDir: string; localBuild: boo
     return r.filePath;
   });
   h('plan', async (choices: InstallerChoices, scan: ScanResult): Promise<InstallationPlan> => buildPlan(choices, scan, migrationCount(packaged)));
-  h('quit', async () => {
+  h('install', async (choices: InstallerChoices, scan: ScanResult): Promise<InstallProgress> => {
+    const ctx = await getContext();
+    if (!canInstall || !packageDir) throw new Error('This build of the Smart Installer has no package to install from.');
+    if (choices.installationType !== 'NEW') throw new Error('Upgrade and Repair are not in this build yet: uninstall NxGen in Windows Settings → Apps (records are kept), then run the setup again.');
+    if (ctx.existing && !ctx.existing.dataOnly) throw new Error('NxGen is already installed on this computer.');
+    if (scan.readiness === 'BLOCKED') throw new Error('The system scan found blocking issues.');
+    if (installing) throw new Error('The installation is already running.');
+    installing = true;
+    lastChoices = choices;
+    lastScan = scan;
+    lastVerification = null;
+    lastEvidence = null;
+    installation = new Installation({
+      packageDir,
+      locations: choices.locations,
+      programDataDir,
+      installationId,
+      buildNumber: BUILD_NUMBER,
+      localBuild: options.localBuild,
+      licensePortalUrl: process.env.NXGEN_BUILD_PORTAL_URL || undefined,
+      userDataPath: app.getPath('userData'),
+      trustedKeys,
+      writeShortcut: (file, target, description) => shell.writeShortcutLink(file, 'create', { target, cwd: path.dirname(target), description, appUserModelId: 'com.aican.nxgen' }),
+    });
+    try {
+      lastProgress = await runInstall(installation, choices, scan, (p) => {
+        if (!win.isDestroyed()) win.webContents.send('installer:installProgress', p);
+      });
+      return lastProgress;
+    } finally {
+      installing = false;
+    }
+  });
+  h('verifyInstallation', async (): Promise<InstallationVerificationReport> => {
+    if (!installation || lastProgress?.state !== 'DONE') throw new Error('Nothing has been installed yet.');
+    lastVerification = await installation.verify();
+    return lastVerification;
+  });
+  h('generateEvidence', async (): Promise<EvidencePackage> => {
+    const ctx = await getContext();
+    if (!installation || !lastChoices || !lastScan || !lastProgress || !lastVerification) throw new Error('The installation has not been verified yet.');
+    let components: { path: string; size: number; sha256: string }[] | null = null;
+    try {
+      components = parseManifest(readFileSync(path.join(lastChoices.locations.application, MANIFEST_FILE), 'utf8'))?.files ?? null;
+    } catch {
+      components = null;
+    }
+    lastEvidence = writeEvidence({ dataDir: installation.dataDir, installationId, product: ctx.productName, version: ctx.version, buildNumber: ctx.buildNumber, publisher: ctx.publisher, choices: lastChoices, scan: lastScan, progress: lastProgress, verification: lastVerification, journal: installation.journal, components });
+    installation.log(`Evidence: ${lastEvidence.files.length} documents in ${lastEvidence.dir} (${lastEvidence.integrity})`);
+    return lastEvidence;
+  });
+  h('exportEvidence', async (): Promise<string | null> => {
+    if (!installation || !lastEvidence) throw new Error('No evidence has been generated yet.');
+    const r = await dialog.showOpenDialog(win, { title: 'Choose where to copy the evidence package (for example a USB stick)', properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    return exportEvidence(evidenceDir(installation.dataDir, installationId), r.filePaths[0], installationId);
+  });
+  h('openInstallationReport', async () => {
+    if (lastEvidence) await shell.openPath(lastEvidence.dir);
+  });
+  h('saveActivationKey', async (key: string): Promise<string | null> => {
+    if (!installation) return 'Nothing has been installed yet.';
+    return installation.saveActivationKey(key);
+  });
+  h('finish', async (startNxGen: boolean) => {
+    const exe = installation?.exe;
+    await installation?.stopAll().catch(() => undefined);
+    installation = null;
+    if (startNxGen && exe && lastProgress?.state === 'DONE') {
+      // NxGen is one-instance: give the lock up first. Through Explorer it starts as the signed-in user, not elevated.
+      app.releaseSingleInstanceLock();
+      spawn('explorer.exe', [exe], { detached: true, stdio: 'ignore' }).unref();
+    }
     app.quit();
+  });
+  h('quit', async () => {
+    if (installing) return;
+    await installation?.stopAll().catch(() => undefined);
+    installation = null;
+    app.quit();
+  });
+  // While a step runs the window stays: half an installation is worse than a slow one.
+  win.on('close', (e) => {
+    if (installing) e.preventDefault();
   });
 
   win.on('closed', () => {
-    for (const name of ['getContext', 'verifyPackage', 'checkLocations', 'lockedLocations', 'browseFolder', 'scan', 'exportReadiness', 'plan', 'quit']) ipcMain.removeHandler(`installer:${name}`);
+    void installation?.stopAll().catch(() => undefined);
+    for (const name of ['getContext', 'verifyPackage', 'checkLocations', 'lockedLocations', 'browseFolder', 'scan', 'exportReadiness', 'plan', 'install', 'verifyInstallation', 'generateEvidence', 'exportEvidence', 'openInstallationReport', 'saveActivationKey', 'finish', 'quit']) ipcMain.removeHandler(`installer:${name}`);
   });
   // Smoke test (NXGEN_INSTALLER_SMOKE_SHOT=<png>): open at NXGEN_INSTALLER_SCREEN, screenshot, print the scan, quit.
   const smokeShot = process.env.NXGEN_INSTALLER_SMOKE_SHOT;

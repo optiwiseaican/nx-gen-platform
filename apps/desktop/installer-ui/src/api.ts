@@ -3,10 +3,10 @@
  * plain browser, with no bridge, a mock stands in so the screens can be developed and screenshot
  * without Electron: ?mock=blocked|warnings|existing changes what the fake computer looks like.
  */
-import type { CheckResult, ExistingInstallation, InstallationPlan, InstallerApi, InstallerChoices, InstallerContext, LocationReport, Locations, PackageVerification, ScanProgress, ScanResult } from '../../src/installer/types';
+import type { CheckResult, EvidencePackage, ExistingInstallation, InstallationPlan, InstallationVerificationReport, InstallerApi, InstallerApi2, InstallerChoices, InstallerContext, InstallProgress, LocationReport, Locations, PackageVerification, ScanProgress, ScanResult } from '../../src/installer/types';
 
-export type { CheckResult, ExistingInstallation, InstallationPlan, InstallerChoices, InstallerContext, LocationReport, Locations, PackageVerification, ScanProgress, ScanResult };
-export type Api = InstallerApi & { lockedLocations(type: InstallerChoices['installationType']): Promise<Locations>; platform: NodeJS.Platform };
+export type { CheckResult, EvidencePackage, ExistingInstallation, InstallationVerificationReport, InstallProgress, InstallationPlan, InstallerChoices, InstallerContext, LocationReport, Locations, PackageVerification, ScanProgress, ScanResult };
+export type Api = InstallerApi & InstallerApi2 & { lockedLocations(type: InstallerChoices['installationType']): Promise<Locations>; platform: NodeJS.Platform };
 
 declare global {
   interface Window {
@@ -20,6 +20,7 @@ function mockApi(): Api {
   const q = new URLSearchParams(location.search);
   const mode = q.get('mock') ?? 'ready';
   const listeners = new Set<(p: ScanProgress) => void>();
+  const installListeners = new Set<(p: InstallProgress) => void>();
   const GB = 1024 ** 3;
   const existing: ExistingInstallation | null =
     mode === 'existing' ? { version: '2.0.0', installDir: 'C:\\Program Files\\NxGen', dataDir: 'C:\\ProgramData\\NxGen', installedBy: 'STANDARD_SETUP', platformInstanceId: 'NXG-PLT-1C0A-D394', dataOnly: false } : null;
@@ -34,7 +35,7 @@ function mockApi(): Api {
     payloadBytes: 612 * 1024 ** 2,
     defaults: { application: 'C:\\Program Files\\NxGen', data: 'D:\\NxGenData', backup: 'E:\\NxGenBackup' },
     existing,
-    availableSteps: 8,
+    availableSteps: 12,
   };
   const r = (id: string, group: CheckResult['group'], label: string, status: CheckResult['status'], value: string, detail?: string, action?: CheckResult['action']): CheckResult => ({ id, group, label, status, value, ...(detail ? { detail } : {}), ...(action ? { action } : {}) });
   const results: CheckResult[] = [
@@ -130,6 +131,68 @@ function mockApi(): Api {
       ].map((label, i) => ({ number: i + 1, label, detail: i === 1 ? choices.locations.application : i === 6 ? '11 migrations' : undefined })),
       willNot: ['Disable antivirus or endpoint protection', 'Disable the Windows Firewall or add firewall rules', 'Delete unrelated software', 'Delete existing customer files, records or backups', 'Send anything to the internet'],
     }),
+    install: async (choices: InstallerChoices) => {
+      const fail = mode === 'installfail';
+      const labels: [string, string, string][] = [
+        ['CAMERA', 'IDS camera software', 'Installed'],
+        ['PROGRAM', 'NxGen application', `1,412 files, 612 MB → ${choices.locations.application}`],
+        ['FOLDERS', 'Controlled-data and backup folders', `${choices.locations.data}; ${choices.locations.backup} — Users group: modify`],
+        ['RECORD', 'Installation locations', 'C:\\ProgramData\\NxGen\\install.json'],
+        ['DATABASE_ENGINE', 'NxGen database engine', 'PostgreSQL 16 cluster created; random password; 127.0.0.1:47811 only'],
+        ['DATABASE_START', 'Start the database', 'Running on 127.0.0.1:47811'],
+        ['PLATFORM', 'Platform Instance identity and trust keys', 'Platform Instance NXG-PLT-1C0A-D394'],
+        ['SERVICE', 'NxGen service and database schema', 'Schema applied; service answering on 127.0.0.1:47810 (licence: not activated yet)'],
+        ['SHORTCUTS', 'Shortcuts', 'Start menu and desktop, for all users'],
+        ['UNINSTALL', 'Uninstall entry', 'Windows Settings → Apps → NxGen'],
+      ];
+      const p: InstallProgress = { state: 'RUNNING', steps: labels.map(([id, label]) => ({ id, label, state: 'PENDING' })), startedAt: new Date().toISOString(), finishedAt: null, warnings: 0, errors: 0, logFile: 'C:\\ProgramData\\NxGen\\logs\\installer-NXI-2026-A3F9C2.log' };
+      const emit = () => installListeners.forEach((l) => l({ ...p, steps: p.steps.map((x) => ({ ...x })) }));
+      for (const [i, [, , detail]] of labels.entries()) {
+        p.steps[i].state = 'RUNNING';
+        emit();
+        await sleep(q.has('fast') ? 10 : 700);
+        if (fail && i === 6) {
+          p.steps[i] = { ...p.steps[i], state: 'FAILED', detail: 'The Platform Instance identity on this computer is damaged; it is never regenerated' };
+          for (const x of p.steps.slice(i + 1)) x.state = 'SKIPPED';
+          Object.assign(p, { state: 'FAILED', errors: 1, error: `${p.steps[i].label}: ${p.steps[i].detail}`, rolledBack: true, finishedAt: new Date().toISOString() });
+          emit();
+          return p;
+        }
+        p.steps[i] = { ...p.steps[i], state: 'DONE', detail };
+      }
+      Object.assign(p, { state: 'DONE', finishedAt: new Date().toISOString() });
+      emit();
+      return p;
+    },
+    onInstallProgress: (l) => {
+      installListeners.add(l);
+      return () => installListeners.delete(l);
+    },
+    verifyInstallation: async (): Promise<InstallationVerificationReport> => {
+      await sleep(q.has('fast') ? 10 : 1200);
+      return {
+        verifiedAt: new Date().toISOString(),
+        result: 'PASS_WITH_WARNING',
+        platformInstanceId: 'NXG-PLT-1C0A-D394',
+        groups: [
+          { id: 'FILES', title: 'Platform files', items: [{ label: 'Program files match the package manifest', status: 'PASS', detail: '1,412 files, SHA-256' }, { label: 'NxGen service', status: 'PASS' }, { label: 'NxGen screens', status: 'PASS' }, { label: 'Database engine', status: 'PASS' }, { label: 'Camera helper', status: 'PASS' }] },
+          { id: 'DATABASE', title: 'Database', items: [{ label: 'Database service', status: 'PASS', detail: 'Running' }, { label: 'Database connection', status: 'PASS', detail: 'PostgreSQL 16.4' }, { label: 'Schema version', status: 'PASS', detail: '11 migrations applied (latest 011)' }, { label: 'Read / write test', status: 'PASS', detail: 'Temporary table written and read back' }] },
+          { id: 'SECURITY', title: 'Security', items: [{ label: 'Database listens on this computer only', status: 'PASS', detail: '127.0.0.1:47811, password (scram-sha-256)' }, { label: 'Database credentials', status: 'PASS' }, { label: 'Data folder writable', status: 'PASS' }, { label: 'Backup folder writable', status: 'PASS' }, { label: 'Folder permissions', status: 'WARNING', detail: 'Every Windows user of this computer can modify the NxGen data folder (as with the standard setup). Restricting it needs NxGen to run as a Windows service; restrict Windows sign-in to laboratory staff until then.' }] },
+          { id: 'SERVICES', title: 'Platform services', items: [{ label: 'NxGen service answering', status: 'PASS', detail: 'Licensing service: waiting for activation' }, { label: 'Platform Instance identity', status: 'PASS', detail: 'created NXG-PLT-1C0A-D394' }, { label: 'Data folder writable', status: 'PASS' }, { label: 'NxGen service files', status: 'PASS', detail: '11 migrations' }, { label: 'Database reachable', status: 'PASS', detail: 'PostgreSQL 16.4' }, { label: 'Trusted license-signing keys', status: 'PASS', detail: '1' }] },
+        ],
+      };
+    },
+    generateEvidence: async (): Promise<EvidencePackage> => {
+      await sleep(q.has('fast') ? 10 : 600);
+      const titles = ['System Readiness Report', 'Installation Report', 'Environment Baseline', 'Installed Component Manifest', 'File Verification Report', 'Service Verification Report', 'Database Verification Report', 'Security Baseline Report', 'Installation Journal', 'Evidence Manifest'];
+      return { dir: 'D:\\NxGenData\\installation\\NXI-2026-A3F9C2', integrity: 'VERIFIED', files: titles.map((title) => ({ title, file: `${title.toLowerCase().replace(/ /g, '-')}.json`, size: 2048, sha256: 'ab'.repeat(32) })) };
+    },
+    exportEvidence: async () => 'F:\\NxGen-Installation-Evidence-NXI-2026-A3F9C2',
+    openInstallationReport: async () => undefined,
+    saveActivationKey: async (key: string) => (key.trim() && !key.trim().toUpperCase().startsWith('NXG') ? 'The activation key starts with NXG, for example NXG-7K3M-QW9P-X2TA.' : null),
+    finish: async () => {
+      console.log('finish');
+    },
     quit: async () => {
       console.log('quit');
     },

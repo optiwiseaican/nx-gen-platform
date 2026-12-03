@@ -28,8 +28,39 @@ export const SERVICE_ENV_FILE = 'nxgen.env';
  * user of the lab PC. Elsewhere (Mac test builds; Linux until its installer exists) the user's app folder.
  */
 export function machineDirectory(userDataPath: string, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
-  if (platform === 'win32') return join(env.ProgramData || env.ALLUSERSPROFILE || 'C:\\ProgramData', 'NxGen');
-  return userDataPath;
+  if (platform !== 'win32') return userDataPath;
+  const fixed = programDataDirectory(env);
+  // A Smart Installer installation may keep its data elsewhere: install.json (always here) says where.
+  return readInstallRecord(fixed)?.data || fixed;
+}
+
+/** C:\ProgramData\NxGen: where install.json always is, wherever the data folder was put. */
+export function programDataDirectory(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.ProgramData || env.ALLUSERSPROFILE || 'C:\\ProgramData', 'NxGen');
+}
+
+export const INSTALL_RECORD_FILE = 'install.json';
+
+/** What the Smart Installer records about an installation (docs/smart-installer-plan.md §5.2). */
+export interface InstallRecord {
+  format: 'NXINSTALL-1';
+  installationId: string;
+  version: string;
+  buildNumber: string;
+  installedAt: string;
+  installedBy: 'SMART_INSTALLER';
+  application: string;
+  data: string;
+  backup: string;
+}
+
+export function readInstallRecord(dir: string): InstallRecord | null {
+  try {
+    const r = JSON.parse(readFileSync(join(dir, INSTALL_RECORD_FILE), 'utf8')) as InstallRecord;
+    return r?.format === 'NXINSTALL-1' && typeof r.data === 'string' && r.data ? r : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Optional settings files (machine first, then this user's), merged; later files win. */
@@ -94,16 +125,17 @@ export function cameraHelperPath(resourcesPath: string, platform: NodeJS.Platfor
 }
 
 /** Runs the NestJS service with Electron's own Node, logging to a file the user can send us. */
-export function startService(options: ServiceOptions, settings: Record<string, string>): { child: ChildProcess; logFile: string } {
+export function startService(options: ServiceOptions, settings: Record<string, string>, execPath = process.execPath): { child: ChildProcess; logFile: string } {
   const logDir = join(options.userDataPath, 'logs');
   mkdirSync(logDir, { recursive: true });
   const logFile = join(logDir, 'service.log');
   const log = openSync(logFile, 'a');
   chmodSync(logFile, 0o600);
-  const child = spawn(process.execPath, [join(options.resourcesPath, 'server', 'dist', 'main.js')], {
+  const child = spawn(execPath, [join(options.resourcesPath, 'server', 'dist', 'main.js')], {
     cwd: join(options.resourcesPath, 'server'),
     env: serviceEnvironment(options, settings, process.env),
     stdio: ['ignore', log, log],
+    windowsHide: true,
   });
   return { child, logFile };
 }
@@ -112,9 +144,9 @@ export function startService(options: ServiceOptions, settings: Record<string, s
  * The Smart Installer step (service: dist/installer/main.js) with the service's environment: creates the
  * Platform Instance identity and installation record on first start, re-verifies after an update.
  */
-export function runSmartInstaller(options: ServiceOptions, settings: Record<string, string>): Promise<{ ok: boolean; output: string }> {
+export function runSmartInstaller(options: ServiceOptions, settings: Record<string, string>, execPath = process.execPath): Promise<{ ok: boolean; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [join(options.resourcesPath, 'server', 'dist', 'installer', 'main.js')], {
+    const child = spawn(execPath, [join(options.resourcesPath, 'server', 'dist', 'installer', 'main.js')], {
       cwd: join(options.resourcesPath, 'server'),
       env: serviceEnvironment(options, settings, process.env),
       stdio: ['ignore', 'pipe', 'pipe'],

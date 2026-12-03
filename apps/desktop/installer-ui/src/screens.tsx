@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CheckResult, InstallationPlan, InstallerChoices, InstallerContext, LocationReport, Locations, PackageVerification, ScanProgress, ScanResult } from './api';
+import type { CheckResult, EvidencePackage, InstallationPlan, InstallationVerificationReport, InstallerChoices, InstallerContext, InstallProgress, LocationReport, Locations, PackageVerification, ScanProgress, ScanResult } from './api';
 import { api } from './api';
 import { Badge, Button, Callout, Card, fmtGB, Progress, Radio, Row, StatusBadge, StatusIcon, toneOf } from './ui';
 
@@ -45,13 +45,20 @@ export function Welcome({ ctx, choices, onChoices }: { ctx: InstallerContext; ch
           <Radio checked={choices.installationType === 'NEW'} disabled={installed} onSelect={() => set('NEW')} title="New Installation" badge={<Badge tone="info">Recommended</Badge>}>
             {installed ? 'NxGen is already installed on this computer.' : ex?.dataOnly ? 'An earlier data folder was found and will be reused.' : 'Install NxGen on this computer for the first time.'}
           </Radio>
-          <Radio checked={choices.installationType === 'REPAIR'} disabled={!installed} onSelect={() => set('REPAIR')} title="Repair Existing Installation">
-            {installed ? `Re-check NxGen ${ex!.version ?? ''} and replace damaged files; records are untouched.` : 'No installation to repair.'}
+          <Radio checked={false} disabled onSelect={() => set('REPAIR')} title="Repair Existing Installation">
+            {installed ? 'Not in this build of the Smart Installer yet.' : 'No installation to repair.'}
           </Radio>
-          <Radio checked={choices.installationType === 'UPGRADE'} disabled={!installed} onSelect={() => set('UPGRADE')} title="Upgrade Existing Installation">
-            {installed ? `From NxGen ${ex!.version ?? '?'} to ${ctx.version}; the database is backed up first.` : 'No installation to upgrade.'}
+          <Radio checked={false} disabled onSelect={() => set('UPGRADE')} title="Upgrade Existing Installation">
+            {installed ? 'Not in this build of the Smart Installer yet.' : 'No installation to upgrade.'}
           </Radio>
         </div>
+        {installed && (
+          <div className="mt-3">
+            <Callout tone="warn" title={`NxGen ${ex!.version ?? ''} is already installed on this computer.`}>
+              Upgrading and repairing are not in this build yet. To install this version: close NxGen, uninstall it in Windows Settings → Apps → NxGen (your records in {ex!.dataDir ?? 'the data folder'} are kept), then run this setup again. The new installation reuses the records.
+            </Callout>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -138,6 +145,7 @@ const LOCATION_HINT: Record<keyof Locations, string> = { application: 'The progr
 
 export function LocationsScreen({ ctx, choices, report, onChoices }: { ctx: InstallerContext; choices: InstallerChoices; report: LocationReport | null; onChoices: (c: InstallerChoices) => void }) {
   const locked = choices.installationType !== 'NEW';
+  const reuse = !!ctx.existing?.dataOnly;
   const set = (key: keyof Locations, value: string) => onChoices({ ...choices, locations: { ...choices.locations, [key]: value } });
   const browse = async (key: keyof Locations) => {
     const picked = await api.browseFolder(choices.locations[key], `Choose the ${LOCATION_LABEL[key].toLowerCase()} folder`);
@@ -145,11 +153,11 @@ export function LocationsScreen({ ctx, choices, report, onChoices }: { ctx: Inst
   };
   return (
     <div>
-      <Title sub={locked ? `An ${choices.installationType === 'UPGRADE' ? 'upgrade' : 'repair'} keeps the existing folders.` : undefined}>Choose Installation Locations</Title>
+      <Title sub={locked ? `An ${choices.installationType === 'UPGRADE' ? 'upgrade' : 'repair'} keeps the existing folders.` : reuse ? 'The data folder of the earlier installation is reused; its records stay where they are.' : undefined}>Choose Installation Locations</Title>
       <div className="grid gap-3">
         {(['application', 'data', 'backup'] as (keyof Locations)[]).map((key) => {
           const c = report?.checks.find((x) => x.key === key);
-          const disabled = locked && key !== 'backup';
+          const disabled = (locked && key !== 'backup') || (reuse && key === 'data');
           return (
             <Card key={key}>
               <div className="flex items-start gap-3 p-4">
@@ -349,9 +357,9 @@ export function Plan({ plan, ctx }: { plan: InstallationPlan | null; ctx: Instal
     );
   const half = Math.ceil(plan.steps.length / 2);
   const col = (steps: typeof plan.steps) => (
-    <ol className="grid content-start gap-1.5">
+    <ol className="grid min-w-0 content-start gap-1.5">
       {steps.map((s) => (
-        <li key={s.number} className="flex items-start gap-2 text-sm">
+        <li key={s.number} className="flex min-w-0 items-start gap-2 text-sm">
           <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-canvas text-[11px] font-bold text-ink">{s.number}</span>
           <span className="min-w-0">
             <span className="text-ink">{s.label}</span>
@@ -380,19 +388,19 @@ export function Plan({ plan, ctx }: { plan: InstallationPlan | null; ctx: Instal
         </ul>
       </div>
       {ctx.availableSteps < 9 && (
-        <p className="mt-3 text-xs text-muted">This build of the Smart Installer stops here: installing, verification and the evidence package arrive in the next build. Nothing has been changed on this computer.</p>
+        <p className="mt-3 text-xs text-muted">This is a preview without an installation package (development run): it stops here. Nothing has been changed on this computer.</p>
       )}
     </div>
   );
 }
 
-/** Steps 9–12 are not in this build. */
+/** Steps 9–12 need a package to install from (the Windows setup); a development run stops at the plan. */
 export function Locked({ step }: { step: number }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted">
       <StatusIcon tone="pending" className="h-10 w-10" />
       <p className="font-bold text-ink">{STEPS[step - 1]}</p>
-      <p className="text-sm">Available in the next build of the Smart Installer.</p>
+      <p className="text-sm">Available when the installer is started from the NxGen setup on Windows.</p>
     </div>
   );
 }
@@ -413,4 +421,208 @@ export function useLocationReport(choices: InstallerChoices, active: boolean) {
     return () => clearTimeout(t);
   }, [choices.locations, active]);
   return report;
+}
+
+// 9 ---------------------------------------------------------------------------
+const STEP_WORD: Record<InstallProgress['steps'][number]['state'], string> = { PENDING: 'Pending', RUNNING: 'In progress…', DONE: 'Completed', WARNING: 'Warning', SKIPPED: 'Not run', FAILED: 'Failed' };
+
+export function Installing({ progress, started }: { progress: InstallProgress | null; started: boolean }) {
+  const [now, setNow] = useState(Date.now());
+  const running = !progress || progress.state === 'RUNNING';
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [running]);
+  const steps = progress?.steps ?? [];
+  const finished = steps.filter((s) => s.state === 'DONE' || s.state === 'WARNING').length;
+  const pct = progress?.state === 'DONE' ? 100 : steps.length ? Math.round(((finished + (steps.some((s) => s.state === 'RUNNING') ? 0.5 : 0)) / steps.length) * 100) : 0;
+  const startedAt = progress ? Date.parse(progress.startedAt) : now;
+  const elapsed = Math.max(0, Math.round(((progress?.finishedAt ? Date.parse(progress.finishedAt) : now) - startedAt) / 1000));
+  const clock = `${String(Math.floor(elapsed / 3600)).padStart(2, '0')}:${String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
+  const failed = progress?.state === 'FAILED';
+  return (
+    <div>
+      <Title>Installing NxGen Platform</Title>
+      <div className="mb-3 flex items-center gap-3">
+        <span className="text-sm font-bold text-ink">Overall Progress</span>
+        <div className="flex-1">
+          <Progress value={pct} tone={failed ? 'brand' : 'pass'} />
+        </div>
+        <span className="w-10 text-right text-sm font-bold tabular-nums">{pct}%</span>
+      </div>
+      <div className="grid gap-4 md:grid-cols-[1fr_14rem]">
+        <ul className="grid content-start gap-0.5 text-sm">
+          {steps.map((s) => (
+            <li key={s.id} className="flex items-start gap-2 py-0.5">
+              <StatusIcon tone={s.state === 'DONE' ? 'pass' : s.state === 'WARNING' ? 'warn' : s.state === 'FAILED' ? 'fail' : s.state === 'RUNNING' ? 'progress' : 'pending'} className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1">
+                <span className={s.state === 'PENDING' || s.state === 'SKIPPED' ? 'text-muted' : 'text-ink'}>{s.label}</span>
+                {s.detail && <span className={`block text-xs ${s.state === 'FAILED' ? 'text-fail' : s.state === 'WARNING' ? 'text-warn' : 'text-muted'} ${s.state === 'DONE' ? 'truncate' : ''}`} title={s.detail}>{s.detail}</span>}
+              </span>
+              <span className={`shrink-0 text-xs font-bold ${s.state === 'DONE' ? 'text-pass' : s.state === 'WARNING' ? 'text-warn' : s.state === 'FAILED' ? 'text-fail' : s.state === 'RUNNING' ? 'text-brand' : 'text-muted'}`}>{STEP_WORD[s.state]}</span>
+            </li>
+          ))}
+          {!steps.length && (
+            <li className="flex items-center gap-2 text-muted">
+              <StatusIcon tone="progress" className="h-4 w-4" /> {started ? 'Starting…' : 'Waiting…'}
+            </li>
+          )}
+        </ul>
+        <div className="self-start rounded-md border border-brand/30 bg-brand-50 p-4 text-sm">
+          <p className="mb-2 font-bold text-ink">Installation Details</p>
+          <dl className="grid gap-2">
+            {[
+              ['Started', progress ? new Date(progress.startedAt).toLocaleTimeString() : '—'],
+              ['Elapsed Time', clock],
+              ['Warnings', String(progress?.warnings ?? 0)],
+              ['Errors', String(progress?.errors ?? 0)],
+            ].map(([k, v]) => (
+              <div key={k}>
+                <dt className="text-xs text-muted">{k}</dt>
+                <dd className="font-bold tabular-nums text-ink">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </div>
+      <div className="mt-4">
+        {failed ? (
+          <Callout tone="fail" title="NxGen was not installed.">
+            <p>{progress!.error}</p>
+            <p className="mt-1">{progress!.rolledBack ? 'What this run had installed (program files, shortcuts, Windows entry) was removed again. The data folder is left as it is; no records were deleted.' : ''}</p>
+            {progress!.logFile && <p className="mt-1 font-mono text-xs select-text">Log: {progress!.logFile}</p>}
+          </Callout>
+        ) : progress?.state === 'DONE' ? (
+          <Callout tone="pass" title="NxGen is installed.">{progress.warnings ? `${progress.warnings} warning${progress.warnings === 1 ? '' : 's'} — see the step above. ` : ''}Next, the installation is verified.</Callout>
+        ) : (
+          <div className="rounded-md border border-line bg-canvas px-4 py-3 text-sm font-bold text-ink">Please wait while NxGen is installed. Do not close this window or switch off the computer.</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// 10 --------------------------------------------------------------------------
+export function InstallVerification({ report }: { report: InstallationVerificationReport | null }) {
+  if (!report)
+    return (
+      <div>
+        <h2 className="mb-3 text-center text-xl font-extrabold text-ink">Verifying NxGen Installation</h2>
+        <p className="flex items-center justify-center gap-2 text-sm text-muted">
+          <StatusIcon tone="progress" /> Checking the installed files, the database, security and the services…
+        </p>
+      </div>
+    );
+  const verdict = report.result === 'PASS' ? { text: 'PASS', cls: 'text-pass', box: 'border-pass/40 bg-pass-50' } : report.result === 'PASS_WITH_WARNING' ? { text: 'PASS WITH WARNINGS', cls: 'text-warn', box: 'border-warn/40 bg-warn-50' } : { text: 'FAIL', cls: 'text-fail', box: 'border-fail/40 bg-fail-50' };
+  return (
+    <div>
+      <h2 className="mb-3 text-center text-xl font-extrabold text-ink">Verifying NxGen Installation</h2>
+      <div className="grid gap-3 md:grid-cols-2">
+        {report.groups.map((g) => (
+          <div key={g.id}>
+            <p className="mb-1 text-[11px] font-bold tracking-wide text-brand uppercase">{g.title}</p>
+            <ul className="divide-y divide-line rounded-md border border-line bg-white px-3">
+              {g.items.map((i) => (
+                <li key={i.label} className="flex items-start gap-2 py-1.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm text-ink">{i.label}</p>
+                    {i.detail && <p className={`text-xs select-text ${i.status === 'FAIL' ? 'text-fail' : i.status === 'WARNING' ? 'text-warn' : 'truncate text-muted'}`} title={i.detail}>{i.detail}</p>}
+                  </div>
+                  <span className={`shrink-0 text-xs font-bold ${i.status === 'PASS' ? 'text-pass' : i.status === 'FAIL' ? 'text-fail' : i.status === 'WARNING' ? 'text-warn' : 'text-brand'}`}>{i.status}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+      <div className={`mt-4 rounded-md border px-4 py-3 text-center ${verdict.box}`}>
+        <p className="text-sm font-bold text-ink">Overall Verification Result</p>
+        <p className={`text-lg font-extrabold ${verdict.cls}`}>{verdict.text}</p>
+        {report.result === 'FAIL' && <p className="text-sm text-muted">NxGen is installed but not verified. The evidence records what failed; send it to AICAN support.</p>}
+      </div>
+    </div>
+  );
+}
+
+// 11 --------------------------------------------------------------------------
+export function Evidence({ evidence, exported, onExport }: { evidence: EvidencePackage | null; exported: string | null; onExport: () => void }) {
+  if (!evidence)
+    return (
+      <div>
+        <Title>Installation Evidence</Title>
+        <p className="flex items-center gap-2 text-sm text-muted">
+          <StatusIcon tone="progress" /> Writing the evidence documents…
+        </p>
+      </div>
+    );
+  const ok = evidence.integrity === 'VERIFIED';
+  return (
+    <div>
+      <Title sub="NxGen has generated the following evidence.">Installation Evidence</Title>
+      <ul className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+        {evidence.files.map((f) => (
+          <li key={f.file} className="flex items-center gap-2" title={`${f.file} · SHA-256 ${f.sha256}`}>
+            <StatusIcon tone="pass" className="h-4 w-4 shrink-0" /> {f.title}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 truncate font-mono text-xs text-muted select-text" title={evidence.dir}>{evidence.dir}</p>
+      <div className={`mt-4 rounded-md border px-4 py-3 text-center ${ok ? 'border-pass/40 bg-pass-50' : 'border-fail/40 bg-fail-50'}`}>
+        <p className="text-sm font-bold text-ink">Evidence Package Integrity</p>
+        <p className={`text-lg font-extrabold ${ok ? 'text-pass' : 'text-fail'}`}>{ok ? 'VERIFIED' : 'FAILED'}</p>
+        <p className="text-xs text-muted">{ok ? 'Every document was read back and matches its SHA-256 in the evidence manifest.' : 'A document on disk does not match the evidence manifest.'}</p>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Button onClick={onExport}>⭱ Export Evidence Package</Button>
+        {exported && <span className="min-w-0 truncate text-xs text-pass select-text" title={exported}>Copied to {exported}</span>}
+      </div>
+      <p className="mt-3 text-xs text-muted">The documents are JSON files. Printable PDF copies for the IQ binder come in a later build.</p>
+    </div>
+  );
+}
+
+// 12 --------------------------------------------------------------------------
+export function Complete({ ctx, verification, activationKey, keyError, onKey, startNxGen, onStart, onReport }: { ctx: InstallerContext; verification: InstallationVerificationReport | null; activationKey: string; keyError: string | null; onKey: (v: string) => void; startNxGen: boolean; onStart: (v: boolean) => void; onReport: () => void }) {
+  const failed = verification?.result === 'FAIL';
+  return (
+    <div>
+      <h2 className="mb-4 text-center text-xl font-extrabold text-ink">NxGen Platform Installation Completed</h2>
+      <div className="flex items-center gap-4">
+        <StatusIcon tone={failed ? 'warn' : 'pass'} className="h-14 w-14 shrink-0" />
+        <div>
+          <p className={`text-lg font-extrabold ${failed ? 'text-warn' : 'text-pass'}`}>{failed ? 'INSTALLED — NOT VERIFIED' : 'INSTALLATION VERIFIED'}</p>
+          <p className="text-sm text-muted">{failed ? 'NxGen is installed, but a verification check failed. See the evidence.' : 'Your NxGen Platform has been successfully installed and verified.'}</p>
+        </div>
+      </div>
+      <dl className="mt-4 divide-y divide-line rounded-md border border-line bg-white text-sm">
+        {[
+          ['Installation ID', ctx.installationId],
+          ['Platform Instance', verification?.platformInstanceId ?? '—'],
+          ['NxGen Version', `${ctx.version}${ctx.buildNumber !== 'dev' ? ` (build ${ctx.buildNumber})` : ''}`],
+          ['Installation Date', new Date(verification?.verifiedAt ?? Date.now()).toLocaleString()],
+        ].map(([k, v]) => (
+          <div key={k} className="flex justify-between gap-4 px-4 py-2">
+            <dt className="text-muted">{k}</dt>
+            <dd className="font-mono font-bold text-brand select-text">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="mt-4 rounded-md border border-line bg-white p-4">
+        <label className="text-sm font-bold text-ink" htmlFor="nx-key">Activation key <span className="font-normal text-muted">(optional)</span></label>
+        <p className="text-xs text-muted">The key you received from AICAN. NxGen uses it when it is activated; you can also enter it in NxGen later.</p>
+        <input id="nx-key" value={activationKey} onChange={(e) => onKey(e.target.value)} placeholder="NXG-XXXX-XXXX-XXXX" spellCheck={false} className="mt-2 w-full rounded-md border border-line bg-white px-3 py-1.5 font-mono text-sm uppercase" />
+        {keyError && <p className="mt-1 text-xs text-fail" role="alert">{keyError}</p>}
+      </div>
+      <div className="mt-4">
+        <Callout tone="warn" title="Next Step">Open NxGen, activate it (Save Activation Request → licence file from AICAN), create the first administrator, and complete IQ/OQ qualification before using NxGen in a production environment.</Callout>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-4">
+        <Button onClick={onReport}>View Installation Report</Button>
+        <label className="flex cursor-pointer items-center gap-2 text-sm font-bold">
+          <input type="checkbox" className="accent-brand" checked={startNxGen} onChange={(e) => onStart(e.target.checked)} /> Open NxGen when I click Finish
+        </label>
+      </div>
+    </div>
+  );
 }

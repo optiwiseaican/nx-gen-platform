@@ -5,6 +5,8 @@ import * as path from 'path';
 import { checkLicense, loadShellTrustedKeys, ShellLicenseResult } from './license-check';
 import { LocalDatabase } from '@crescent/local-postgres';
 import { databaseChoice, machineDirectory, readServiceSettings, runSmartInstaller, SERVICE_ENV_FILE, startService } from './service';
+import { UNINSTALL_FLAG } from './installer/install-ops';
+import { runUninstall } from './installer/uninstall';
 import { openSmartInstaller, SMART_INSTALLER_FLAG } from './installer/wizard';
 
 // In development the shell loads the Next.js dev server and talks to the API on :4000.
@@ -230,8 +232,17 @@ async function createWindow(): Promise<void> {
   if (SMOKE_TEST) app.quit();
 }
 
+/**
+ * NxGen-Setup.exe is a stub that unpacks NxGen and starts it (it names itself in PORTABLE_EXECUTABLE_FILE):
+ * NxGen then opens as the Smart Installer instead of the application, as does NxGen.exe --smart-installer
+ * (docs/smart-installer-plan.md). NxGen.exe --uninstall removes an installation (Windows Settings → Apps).
+ */
+const SETUP_FILE = process.env.PORTABLE_EXECUTABLE_FILE || null;
+const SMART_INSTALLER = process.argv.includes(SMART_INSTALLER_FLAG) || !!SETUP_FILE;
+const UNINSTALL = process.argv.includes(UNINSTALL_FLAG);
+
 const onlyInstance = app.requestSingleInstanceLock();
-if (!onlyInstance) app.quit();
+if (!onlyInstance && !SMART_INSTALLER && !UNINSTALL) app.quit();
 app.on('second-instance', () => {
   const [win] = BrowserWindow.getAllWindows();
   if (win) {
@@ -249,14 +260,22 @@ app.on('before-quit', (event) => {
   void localDatabase.stop().finally(() => app.exit(0));
 });
 
-/** NxGen.exe --smart-installer: the installation wizard instead of the application (docs/smart-installer-plan.md). */
-const SMART_INSTALLER = process.argv.includes(SMART_INSTALLER_FLAG);
-
 app.whenReady().then(() => {
-  if (!onlyInstance) return;
+  if (!onlyInstance) {
+    // Setup and uninstall say why they stop; a second NxGen window just hands over to the first.
+    if (SMART_INSTALLER || UNINSTALL) {
+      dialog.showErrorBox('NxGen is open', `Close NxGen on this computer, then ${UNINSTALL ? 'uninstall' : 'run the setup'} again.`);
+      app.quit();
+    }
+    return;
+  }
+  if (UNINSTALL) {
+    void runUninstall();
+    return;
+  }
   if (SMART_INSTALLER) {
     // The screens: dist/installer-ui in development, resources/installer-ui in a packaged app; the preload sits beside main.js in both.
-    openSmartInstaller({ configDir: CONFIG_DIR, localBuild: LOCAL_BUILD, uiDir: app.isPackaged ? path.join(process.resourcesPath, 'installer-ui') : path.join(__dirname, 'installer-ui'), preload: path.join(__dirname, 'installer-preload.js') });
+    openSmartInstaller({ configDir: CONFIG_DIR, localBuild: LOCAL_BUILD, uiDir: app.isPackaged ? path.join(process.resourcesPath, 'installer-ui') : path.join(__dirname, 'installer-ui'), preload: path.join(__dirname, 'installer-preload.js'), setupFile: SETUP_FILE });
     return;
   }
   void createWindow();
@@ -266,5 +285,5 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' || SMOKE_TEST || SMART_INSTALLER) app.quit();
+  if (process.platform !== 'darwin' || SMOKE_TEST || SMART_INSTALLER || UNINSTALL) app.quit();
 });

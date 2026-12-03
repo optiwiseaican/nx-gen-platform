@@ -86,8 +86,17 @@ export function verifyManifest(text: string, trustedKeys: TrustedKey[], root: st
   if (!verifyMessage(message, signature.value, key.publicKeyPem))
     return { ok: false, stage: 'SIGNATURE', reason: 'The signature does not match the manifest: it was changed after signing.', manifest };
   if (root === null) return { ok: true, manifest, signedBy: key, checked: 0 };
+  const mismatches = fileMismatches(manifest.files, root);
+  if (mismatches.length)
+    return { ok: false, stage: 'FILES', reason: `${mismatches.length} of ${manifest.files.length} files differ from the signed manifest.`, manifest, mismatches };
+  return { ok: true, manifest, signedBy: key, checked: manifest.files.length };
+}
+
+/** The files that are missing or differ from their manifest entry (size, then SHA-256). */
+export function fileMismatches(files: ManifestFile[], root: string, skip: (relativePath: string) => boolean = () => false): string[] {
   const mismatches: string[] = [];
-  for (const f of manifest.files) {
+  for (const f of files) {
+    if (skip(f.path)) continue;
     const full = join(root, ...f.path.split('/'));
     try {
       const st = statSync(full);
@@ -96,7 +105,30 @@ export function verifyManifest(text: string, trustedKeys: TrustedKey[], root: st
       mismatches.push(`${f.path} (missing)`);
     }
   }
-  if (mismatches.length)
-    return { ok: false, stage: 'FILES', reason: `${mismatches.length} of ${manifest.files.length} files differ from the signed manifest.`, manifest, mismatches };
-  return { ok: true, manifest, signedBy: key, checked: manifest.files.length };
+  return mismatches;
+}
+
+/** A manifest's content without judging its signature (an unsigned one comes from a local build). */
+export function parseManifest(text: string): (ManifestPayload & { signature?: SignedManifest['signature'] }) | null {
+  try {
+    const m = JSON.parse(text) as ManifestPayload & { signature?: SignedManifest['signature'] };
+    return m?.format === MANIFEST_FORMAT && Array.isArray(m.files) ? m : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Electron reads .asar archives as folders; sizes and hashes must see the archive file itself.
+ * Runs fn with that turned off (no effect in plain Node).
+ */
+export async function withoutAsar<T>(fn: () => Promise<T> | T): Promise<T> {
+  const p = process as NodeJS.Process & { noAsar?: boolean };
+  const before = p.noAsar;
+  p.noAsar = true;
+  try {
+    return await fn();
+  } finally {
+    p.noAsar = before;
+  }
 }

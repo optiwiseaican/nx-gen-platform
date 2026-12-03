@@ -103,18 +103,32 @@ activation screen with the key filled in: **Save Activation Request** → carry 
 `tools/license-portal` issues the `.nxlic` locked to that PC → **Select License File**. A build made with
 `NXGEN_LICENSE_PORTAL_URL` activates online with the key alone instead (sites with internet).
 
-## Smart Installer (in progress)
+## Smart Installer
 
-The 12-step NxGen Smart Installer (`docs/smart-installer-plan.md`) replaces the standard setup pages. The wizard
-runs inside the NxGen app itself: `NxGen --smart-installer`. Phase 1 (screens 1–8, read-only checks) is built:
+`NxGen-Setup-2.0.0.exe` is the 12-step NxGen Smart Installer (`docs/smart-installer-plan.md`): a stub that unpacks
+NxGen to a temporary folder (splash picture, administrator rights) and starts it; NxGen then opens as the
+installation wizard instead of the application (also `NxGen --smart-installer`). There are no Windows setup pages.
+What it does on a new installation: checks the package against its manifest, scans the computer, copies the program,
+creates the data and backup folders, records them in `C:\ProgramData\NxGen\install.json`, creates and starts the
+built-in database, creates the Platform Instance identity, starts the service (which applies the schema), creates the
+shortcuts and the Windows "Apps" entry, verifies files / database / security / services, and writes the evidence
+documents (JSON, with a SHA-256 manifest) to `<data>\installation\<installation id>\`. A failed step undoes what the
+run installed; the data folder is never removed. Log: `C:\ProgramData\NxGen\logs\installer-<id>.log`.
+Uninstall: Windows Settings → Apps → NxGen (`NxGen.exe --uninstall`); the data folder is kept.
+
+Not built yet: Upgrade and Repair (uninstall the old NxGen first; records are kept and reused), silent install, PDF
+evidence, Windows services, a signed release manifest and a code-signed setup (a build made on site shows both as
+warnings). `NxGen-Standard-Setup-2.0.0.exe`, the earlier standard Windows setup, is still built as a fallback.
 
 - `npm run dev:installer` builds the screens (`apps/desktop/installer-ui` → `dist/installer-ui`) and opens the wizard
-  from the repository on this computer; nothing is installed. On macOS the scan is a development preview (several
-  checks report "Unknown").
+  from the repository on this computer; it stops after the plan (screen 8) and nothing is installed. On macOS the
+  scan is a development preview (several checks report "Unknown").
 - The checks (`apps/desktop/src/installer/checks.ts`, `locations.ts`, `plan.ts`) are pure given a `Host`
-  (`host.ts`); `real-host.ts` answers from Windows (one PowerShell script) or Node. Tests: `npm test -w @crescent/desktop`.
+  (`host.ts`); `real-host.ts` answers from Windows (one PowerShell script) or Node. The install engine (`engine.ts`:
+  order, warnings, rollback) runs steps from `install-ops.ts`; `evidence.ts`, `uninstall.ts`.
+  Tests: `npm test -w @crescent/desktop`.
 - The screens can be opened in a plain browser with a mock computer: `npx vite apps/desktop/installer-ui` then
-  `?screen=6&mock=warnings` (`mock=blocked`, `mock=existing`).
+  `?screen=6&mock=warnings` (`mock=blocked`, `mock=existing`, `screen=9&mock=installfail`).
 - Smoke test in Electron: `NXGEN_INSTALLER_SMOKE_SHOT=/tmp/s.png NXGEN_INSTALLER_SCREEN=6 npx electron . --smart-installer`
   in `apps/desktop` prints the real scan and saves a screenshot.
 
@@ -127,9 +141,10 @@ Building the Windows installer (on the lab PC, one time):
 2. `git clone …` (not into OneDrive), `npm install`, and copy `apps/server/config/trusted-license-keys.dev.json` from
    the development Mac (it holds the public key the portal signs with).
 3. `npm run build -w @crescent/shared -w @crescent/licensing -w @crescent/module-sdk`, then
-   `npm run package:win` → `apps\desktop\release\NxGen-Setup-2.0.0.exe` (no portal address: offline activation).
+   `npm run package:win` → `apps\desktop\release\NxGen-Setup-2.0.0.exe` (the Smart Installer) and
+   `NxGen-Standard-Setup-2.0.0.exe` (no portal address: offline activation).
 
-Installing: run the setup, enter the activation key, finish; open NxGen → Save Activation Request → licence file
+Installing: run the setup and follow the 12 steps (the activation key is asked on the last one); open NxGen → Save Activation Request → licence file
 from AICAN → Select License File → create the first administrator → install the TLC module under **Modules → Choose .nxmod package**. The real camera is used
 (`NXGEN_CAMERA=ids`); to test without one put `NXGEN_CAMERA=simulator` in `C:\ProgramData\NxGen\nxgen.env`. Logs:
 service `%APPDATA%\NxGen\logs\service.log`, database `C:\ProgramData\NxGen\database\postgres.log`.

@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { promisify } from 'util';
 import type { TrustedKey } from '@crescent/licensing';
-import { MANIFEST_FILE, verifyManifest } from './manifest';
+import { fileMismatches, MANIFEST_FILE, parseManifest, verifyManifest } from './manifest';
 import { PRODUCT_VERSION, PUBLISHER } from './product';
 import type { PackageVerification, VerificationRow } from './types';
 
@@ -44,6 +44,8 @@ export interface VerifyPackageOptions {
   /** The setup program whose Authenticode signature is checked (null when run from an unpacked app). */
   setupFile: string | null;
   trustedKeys: TrustedKey[];
+  /** A build made on site (npm run package:win) has no vendor signature on its manifest: shown as a warning. */
+  localBuild?: boolean;
   platform?: NodeJS.Platform;
 }
 
@@ -84,7 +86,25 @@ export async function verifyPackage(o: VerifyPackageOptions): Promise<PackageVer
       development: false,
     };
   }
-  const verdict = verifyManifest(readFileSync(manifestPath, 'utf8'), o.trustedKeys, o.packageDir);
+  const text = readFileSync(manifestPath, 'utf8');
+  const unsignedLocal = o.localBuild ? parseManifest(text) : null;
+  if (unsignedLocal && !unsignedLocal.signature) {
+    const mismatches = fileMismatches(unsignedLocal.files, o.packageDir);
+    const versionOk = unsignedLocal.version === PRODUCT_VERSION;
+    const why = 'This package was built on site (local build), so its manifest carries no AICAN signature. A release from AICAN is signed.';
+    return {
+      publisher: { label: 'Publisher', value: `${unsignedLocal.publisher} (not verified)`, status: 'WARNING', detail: why },
+      version: { label: 'Installer version', value: `${unsignedLocal.version} (build ${unsignedLocal.buildNumber})`, status: versionOk ? 'PASS' : 'FAIL', detail: versionOk ? undefined : `The manifest is for version ${unsignedLocal.version}, but this installer is ${PRODUCT_VERSION}.` },
+      signature,
+      integrity: mismatches.length
+        ? { label: 'Package integrity', value: 'Files differ', status: 'FAIL', detail: `${mismatches.length} of ${unsignedLocal.files.length} files differ from the manifest: ${mismatches.slice(0, 5).join(', ')}${mismatches.length > 5 ? ', …' : ''}` }
+        : { label: 'Package integrity', value: 'SHA-256 verified', status: 'PASS', detail: `${unsignedLocal.files.length} files match the manifest.` },
+      manifest: { label: 'Manifest', value: 'Not signed (local build)', status: 'WARNING', detail: `${unsignedLocal.files.length} files, ${unsignedLocal.migrations.length} database migrations, built ${unsignedLocal.builtAt}.` },
+      ok: versionOk && !mismatches.length && signature.status !== 'FAIL',
+      development: false,
+    };
+  }
+  const verdict = verifyManifest(text, o.trustedKeys, o.packageDir);
   if (!verdict.ok) {
     const reason = verdict.reason;
     const unsigned = verdict.stage === 'PARSE' || verdict.stage === 'KEY' || verdict.stage === 'SIGNATURE';
