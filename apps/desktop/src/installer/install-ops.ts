@@ -160,7 +160,16 @@ export class Installation implements InstallOps {
     return new LocalDatabase({ binariesDir: bin, dir: path.join(this.dataDir, 'database'), platform: this.platform }).isRunning();
   }
 
-  async removeOldProgram(): Promise<string> {
+  /**
+   * Everything here runs with Electron's asar handling off. With it on, merely asking whether
+   * resources\app.asar exists makes Electron open the archive and keep it open, and Windows then refuses to
+   * delete the file for as long as this installer runs (EBUSY).
+   */
+  removeOldProgram(): Promise<string> {
+    return withoutAsar(() => this.removeOldProgramFiles());
+  }
+
+  private async removeOldProgramFiles(): Promise<string> {
     const dir = this.o.existing?.installDir ?? this.o.locations.application;
     if (!existsSync(dir)) return 'Already removed';
     const w = this.win ? path.win32 : path;
@@ -173,8 +182,11 @@ export class Installation implements InstallOps {
     if (!marks.some((m) => existsSync(path.join(dir, m))))
       throw new Error(`${dir} does not look like an NxGen program folder. Uninstall NxGen in Windows Settings → Apps, then run the setup again.`);
     // Not with the earlier setup's own uninstaller: it closes every running NxGen.exe, and this installer is one.
-    // Electron reads app.asar as a folder and would try to "rmdir" it: it must be removed as the file it is.
-    await withoutAsar(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }));
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 500 });
+    } catch (err) {
+      throw new Error(`${(err as Error).message}. A program is using this file: close NxGen for every Windows user of this computer (or restart Windows), then run the setup again.`);
+    }
     if (existsSync(dir)) throw new Error(`${dir} could not be removed: a file in it is in use. Close NxGen and run the setup again.`);
     // The earlier setup's entry in Windows "Apps" (ours is written later under its own name).
     const key = this.o.existing?.registryKey;
