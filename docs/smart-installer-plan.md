@@ -198,7 +198,8 @@ The build stores the setup uncompressed and prunes typings/source maps/readmes f
 to shorten unpacking (first Windows run: about three minutes on battery).
 
 Not built: Repair, silent mode, PDF evidence, release-manifest signing, Windows services and locked-down
-permissions, Authenticode. Assumptions while decisions 1–6 are open: publisher "AICAN"; no code signature (warning);
+permissions, Authenticode. Decision 2 taken (3 Dec 2026): the publisher is **CRESCENT SCIENTIFIC PVT. LTD.**; the installer does not mention AICAN
+(the internal app id `com.aican.nxgen` is unchanged). Assumptions while the other decisions are open: no code signature (warning);
 IDS peak installed when the package carries it.
 
 ## 9. Phases

@@ -174,7 +174,7 @@ await esbuild({
   external: ['electron'],
   define: {
     'process.env.NXGEN_LOCAL_BUILD': '"1"',
-    // The AICAN License Portal this build activates against (key-only activation); empty → licence files only.
+    // The License Portal this build activates against (key-only activation); empty → licence files only.
     'process.env.NXGEN_BUILD_PORTAL_URL': JSON.stringify(process.env.NXGEN_LICENSE_PORTAL_URL ?? ''),
     // Shown by the Smart Installer and written into the release manifest.
     'process.env.NXGEN_BUILD_NUMBER': JSON.stringify(buildNumber),
@@ -183,7 +183,7 @@ await esbuild({
 });
 // The release manifest (master specification §17): every file of the unpacked app with its SHA-256. The Smart
 // Installer checks the package against it before installing and the installed program after. A build made here
-// carries no vendor signature (the AICAN signing key is not on a build PC); the installer says so.
+// carries no vendor signature (the publisher's signing key is not on a build PC); the installer says so.
 let manifestWritten = false;
 const writeManifest = (appOutDir) => {
   const files = [];
@@ -206,13 +206,13 @@ const writeManifest = (appOutDir) => {
     commit = null;
   }
   const migrations = readdirSync(join(server, 'dist', 'database', 'migrations')).filter((f) => f.endsWith('.sql')).sort();
-  const manifest = { format: 'NXMANIFEST-1', product: 'NxGen Compliance Platform', publisher: 'AICAN', version: '2.0.0', buildNumber, commit, builtAt: new Date().toISOString(), platform: target === 'win' ? 'win32' : 'darwin', files, migrations };
+  const manifest = { format: 'NXMANIFEST-1', product: 'NxGen Compliance Platform', publisher: 'CRESCENT SCIENTIFIC PVT. LTD.', version: '2.0.0', buildNumber, commit, builtAt: new Date().toISOString(), platform: target === 'win' ? 'win32' : 'darwin', files, migrations };
   writeFileSync(join(appOutDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   console.log(`Release manifest: ${files.length} files`);
 };
 
 const electronVersion = JSON.parse(readFileSync(join(repo, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
-writeFileSync(join(appDir, 'package.json'), JSON.stringify({ name: 'nxgen', productName: 'NxGen', version: '2.0.0', description: 'NxGen Compliance Platform', author: 'AICAN', main: 'main.js' }, null, 2));
+writeFileSync(join(appDir, 'package.json'), JSON.stringify({ name: 'nxgen', productName: 'NxGen', version: '2.0.0', description: 'NxGen Compliance Platform', author: 'CRESCENT SCIENTIFIC PVT. LTD.', main: 'main.js' }, null, 2));
 
 step(target === 'mac' ? 'Mac app' : 'Windows installer');
 const output = join(desktop, 'release');

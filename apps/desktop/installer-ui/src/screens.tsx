@@ -90,7 +90,7 @@ export function Verification({ v }: { v: PackageVerification | null }) {
         ) : v.ok ? (
           <Callout tone="pass" title="Installation package verified successfully.">The package is trusted and safe to install.{v.signature.status === 'WARNING' ? ' The setup program itself is not code-signed yet; the contents were verified against the signed manifest.' : ''}</Callout>
         ) : (
-          <Callout tone="fail" title="The installation package could not be verified.">Do not install from it. Download the package again from AICAN or check its SHA-256 against the release note.</Callout>
+          <Callout tone="fail" title="The installation package could not be verified.">Do not install from it. Get the package again from Crescent Scientific or check its SHA-256 against the release note.</Callout>
         )}
       </div>
     </div>
@@ -111,7 +111,7 @@ export function Deployment({ choices, onChoices }: { choices: InstallerChoices; 
             <ul className="mt-2 grid gap-1 text-xs text-muted">
               <li className="flex items-center gap-2"><StatusIcon tone="pass" className="h-3.5 w-3.5" /> Works fully offline after installation</li>
               <li className="flex items-center gap-2"><StatusIcon tone="pass" className="h-3.5 w-3.5" /> Recommended for single laboratory environments</li>
-              <li className="flex items-center gap-2"><StatusIcon tone="pass" className="h-3.5 w-3.5" /> Instruments connect through the AICAN USB dongle on this computer</li>
+              <li className="flex items-center gap-2"><StatusIcon tone="pass" className="h-3.5 w-3.5" /> Instruments connect through the USB dongle on this computer</li>
             </ul>
           </div>
           <svg viewBox="0 0 64 48" className="h-12 w-16 shrink-0 text-brand" aria-hidden>
@@ -540,7 +540,7 @@ export function InstallVerification({ report }: { report: InstallationVerificati
       <div className={`mt-4 rounded-md border px-4 py-3 text-center ${verdict.box}`}>
         <p className="text-sm font-bold text-ink">Overall Verification Result</p>
         <p className={`text-lg font-extrabold ${verdict.cls}`}>{verdict.text}</p>
-        {report.result === 'FAIL' && <p className="text-sm text-muted">NxGen is installed but not verified. The evidence records what failed; send it to AICAN support.</p>}
+        {report.result === 'FAIL' && <p className="text-sm text-muted">NxGen is installed but not verified. The evidence records what failed; send it to Crescent Scientific support.</p>}
       </div>
     </div>
   );
@@ -611,12 +611,12 @@ export function Complete({ ctx, verification, activationKey, keyError, onKey, st
       </dl>
       <div className="mt-4 rounded-md border border-line bg-white p-4">
         <label className="text-sm font-bold text-ink" htmlFor="nx-key">Activation key <span className="font-normal text-muted">(optional)</span></label>
-        <p className="text-xs text-muted">The key you received from AICAN. NxGen uses it when it is activated; you can also enter it in NxGen later.</p>
+        <p className="text-xs text-muted">The key you received from Crescent Scientific. NxGen uses it when it is activated; you can also enter it in NxGen later.</p>
         <input id="nx-key" value={activationKey} onChange={(e) => onKey(e.target.value)} placeholder="NXG-XXXX-XXXX-XXXX" spellCheck={false} className="mt-2 w-full rounded-md border border-line bg-white px-3 py-1.5 font-mono text-sm uppercase" />
         {keyError && <p className="mt-1 text-xs text-fail" role="alert">{keyError}</p>}
       </div>
       <div className="mt-4">
-        <Callout tone="warn" title="Next Step">Open NxGen, activate it (Save Activation Request → licence file from AICAN), create the first administrator, and complete IQ/OQ qualification before using NxGen in a production environment.</Callout>
+        <Callout tone="warn" title="Next Step">Open NxGen, activate it (Save Activation Request → licence file from Crescent Scientific), create the first administrator, and complete IQ/OQ qualification before using NxGen in a production environment.</Callout>
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-4">
         <Button onClick={onReport}>View Installation Report</Button>

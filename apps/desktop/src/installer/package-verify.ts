@@ -91,7 +91,7 @@ export async function verifyPackage(o: VerifyPackageOptions): Promise<PackageVer
   if (unsignedLocal && !unsignedLocal.signature) {
     const mismatches = fileMismatches(unsignedLocal.files, o.packageDir);
     const versionOk = unsignedLocal.version === PRODUCT_VERSION;
-    const why = 'This package was built on site (local build), so its manifest carries no AICAN signature. A release from AICAN is signed.';
+    const why = 'This package was built on site (local build), so its manifest carries no publisher signature. A release from Crescent Scientific is signed.';
     return {
       publisher: { label: 'Publisher', value: `${unsignedLocal.publisher} (not verified)`, status: 'WARNING', detail: why },
       version: { label: 'Installer version', value: `${unsignedLocal.version} (build ${unsignedLocal.buildNumber})`, status: versionOk ? 'PASS' : 'FAIL', detail: versionOk ? undefined : `The manifest is for version ${unsignedLocal.version}, but this installer is ${PRODUCT_VERSION}.` },

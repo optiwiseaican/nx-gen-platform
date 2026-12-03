@@ -13,7 +13,7 @@ export interface ServiceOptions {
   machineDir: string;
   /** The built-in database's address; absent when a Mac test build uses DATABASE_URL from its settings. */
   databaseUrl?: string;
-  /** AICAN License Portal set when the app was built (NXGEN_LICENSE_PORTAL_URL); settings may override it. */
+  /** License Portal set when the app was built (NXGEN_LICENSE_PORTAL_URL); settings may override it. */
   licensePortalUrl?: string;
 }
 

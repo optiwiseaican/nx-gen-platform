@@ -171,7 +171,7 @@ const PROBES: Probe[] = [
     label: 'Instrument Adapters',
     async run(host) {
       const adapters = await host.serialAdapters();
-      if (!adapters.length) return result(this, 'ENVIRONMENT', 'INFO', 'No USB-to-UART adapter plugged in', 'The AICAN dongle can be connected after installation; NxGen finds it automatically.');
+      if (!adapters.length) return result(this, 'ENVIRONMENT', 'INFO', 'No USB-to-UART adapter plugged in', 'The USB dongle can be connected after installation; NxGen finds it automatically.');
       return result(this, 'ENVIRONMENT', 'PASS', adapters.map((a) => `${a.description} on ${a.path}`).join(', '));
     },
   },

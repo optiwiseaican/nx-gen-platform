@@ -9,7 +9,7 @@ describe('release manifest', () => {
   const vendor = generateSigningKeyPair();
   const other = generateSigningKeyPair();
   const trusted = [{ keyId: vendor.keyId, publicKeyPem: vendor.publicKeyPem, label: 'test' }];
-  const meta = { product: 'NxGen', publisher: 'AICAN', version: '2.0.0', buildNumber: '1', commit: null, builtAt: '2026-11-27T00:00:00Z', platform: 'win32', migrations: ['001'] };
+  const meta = { product: 'NxGen', publisher: 'CRESCENT SCIENTIFIC PVT. LTD.', version: '2.0.0', buildNumber: '1', commit: null, builtAt: '2026-11-27T00:00:00Z', platform: 'win32', migrations: ['001'] };
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
   beforeAll(() => {

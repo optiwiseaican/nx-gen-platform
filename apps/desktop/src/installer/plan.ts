@@ -36,7 +36,7 @@ export function buildPlan(choices: InstallerChoices, scan: ScanResult, migration
     add('Create the NxGen database and apply the schema', migrations ? `${migrations} migrations` : 'all migrations');
   } else if (type === 'UPGRADE') add('Update the database schema', migrations ? `${migrations} migrations in total; only new ones are applied` : 'new migrations only');
   if (type === 'NEW') add('Create the Platform Instance identity', 'Unique to this computer; used by licensing and the audit trail');
-  add(type === 'NEW' ? 'Install the licensing trust keys' : 'Verify the licensing trust keys', 'Public keys of the AICAN License Authority');
+  add(type === 'NEW' ? 'Install the licensing trust keys' : 'Verify the licensing trust keys', 'Public keys of the NxGen License Authority');
   add(type === 'NEW' ? 'Install the instrument gateway and camera helper' : 'Verify the instrument gateway and camera helper');
   add(type === 'NEW' ? 'Create shortcuts and the uninstall entry' : 'Refresh shortcuts and the uninstall entry');
   add('Start NxGen and verify the installation', 'Files, database, security, services; the result is recorded');

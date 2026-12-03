@@ -28,7 +28,7 @@ function mockApi(): Api {
     productName: 'NxGen Compliance Platform',
     version: '2.0.0',
     buildNumber: '20261127.1',
-    publisher: 'AICAN',
+    publisher: 'CRESCENT SCIENTIFIC PVT. LTD.',
     installationId: 'NXI-2026-A3F9C2',
     platform: 'win32',
     packageDir: 'C:\\Users\\lab\\AppData\\Local\\Temp\\nxgen-setup',
@@ -80,7 +80,7 @@ function mockApi(): Api {
     platform: 'win32',
     getContext: async () => ctx,
     verifyPackage: async () => ({
-      publisher: { label: 'Publisher', value: 'AICAN', status: 'PASS', detail: 'Signed with AICAN License Authority (nxk-09588d82d4301adf).' },
+      publisher: { label: 'Publisher', value: 'CRESCENT SCIENTIFIC PVT. LTD.', status: 'PASS', detail: 'Signed with NxGen License Authority (nxk-09588d82d4301adf).' },
       version: { label: 'Installer version', value: '2.0.0 (build 20261127.1)', status: 'PASS' },
       signature: { label: 'Digital signature', value: 'Not signed', status: 'WARNING', detail: 'The setup program carries no code signature (no code-signing certificate yet). The package contents are still checked against the signed manifest below.' },
       integrity: { label: 'Package integrity', value: 'SHA-256 verified', status: 'PASS', detail: '1,412 files match the signed manifest.' },

@@ -163,7 +163,7 @@ describe('installation on disk', () => {
   it('writes the evidence documents with a manifest that verifies, and notices a changed document', () => {
     const verification: InstallationVerificationReport = { verifiedAt: '2026-12-03T00:01:00Z', result: 'PASS', platformInstanceId: 'NXG-PLT-1', groups: [{ id: 'FILES', title: 'Platform files', items: [{ label: 'x', status: 'PASS' }] }] };
     const progress: InstallProgress = { state: 'DONE', steps: [], startedAt: '2026-12-03T00:00:00Z', finishedAt: '2026-12-03T00:00:30Z', warnings: 0, errors: 0, logFile: null };
-    const e = writeEvidence({ dataDir: locations.data, installationId: 'NXI-2026-TEST01', product: 'NxGen', version: '2.0.0', buildNumber: '1', publisher: 'AICAN', choices, scan: scan(), progress, verification, journal: [{ at: 'now', line: 'x' }], components: null });
+    const e = writeEvidence({ dataDir: locations.data, installationId: 'NXI-2026-TEST01', product: 'NxGen', version: '2.0.0', buildNumber: '1', publisher: 'CRESCENT SCIENTIFIC PVT. LTD.', choices, scan: scan(), progress, verification, journal: [{ at: 'now', line: 'x' }], components: null });
     expect(e.integrity).toBe('VERIFIED');
     expect(e.files.map((f) => f.title)).toEqual(['System Readiness Report', 'Installation Report', 'Environment Baseline', 'Installed Component Manifest', 'File Verification Report', 'Service Verification Report', 'Database Verification Report', 'Security Baseline Report', 'Installation Journal', 'Evidence Manifest']);
     const copy = exportEvidence(evidenceDir(locations.data, 'NXI-2026-TEST01'), join(root, 'usb'), 'NXI-2026-TEST01');
