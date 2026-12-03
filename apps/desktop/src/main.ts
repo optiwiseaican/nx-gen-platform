@@ -5,6 +5,7 @@ import * as path from 'path';
 import { checkLicense, loadShellTrustedKeys, ShellLicenseResult } from './license-check';
 import { LocalDatabase } from '@crescent/local-postgres';
 import { databaseChoice, machineDirectory, readServiceSettings, runSmartInstaller, SERVICE_ENV_FILE, startService } from './service';
+import { openSmartInstaller, SMART_INSTALLER_FLAG } from './installer/wizard';
 
 // In development the shell loads the Next.js dev server and talks to the API on :4000.
 // In packaged standalone builds the local NestJS service serves both UI and API.
@@ -248,8 +249,16 @@ app.on('before-quit', (event) => {
   void localDatabase.stop().finally(() => app.exit(0));
 });
 
+/** NxGen.exe --smart-installer: the installation wizard instead of the application (docs/smart-installer-plan.md). */
+const SMART_INSTALLER = process.argv.includes(SMART_INSTALLER_FLAG);
+
 app.whenReady().then(() => {
   if (!onlyInstance) return;
+  if (SMART_INSTALLER) {
+    // The screens: dist/installer-ui in development, resources/installer-ui in a packaged app; the preload sits beside main.js in both.
+    openSmartInstaller({ configDir: CONFIG_DIR, localBuild: LOCAL_BUILD, uiDir: app.isPackaged ? path.join(process.resourcesPath, 'installer-ui') : path.join(__dirname, 'installer-ui'), preload: path.join(__dirname, 'installer-preload.js') });
+    return;
+  }
   void createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) void createWindow();
@@ -257,5 +266,5 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' || SMOKE_TEST) app.quit();
+  if (process.platform !== 'darwin' || SMOKE_TEST || SMART_INSTALLER) app.quit();
 });

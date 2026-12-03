@@ -4,18 +4,30 @@
   "private": true,
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/build-installer-ui.mjs",
     "dev": "tsc -p tsconfig.json && electron .",
     "test": "jest",
     "configure:mac": "node scripts/configure.mjs",
     "package:mac": "node scripts/package.mjs mac",
-    "package:win": "node scripts/package.mjs win"
+    "package:win": "node scripts/package.mjs win",
+    "build:installer-ui": "node scripts/build-installer-ui.mjs",
+    "typecheck:installer-ui": "tsc -p installer-ui/tsconfig.json",
+    "dev:installer": "tsc -p tsconfig.json && node scripts/build-installer-ui.mjs && electron . --smart-installer"
   },
   "devDependencies": {
+    "@fontsource-variable/plus-jakarta-sans": "^5.2.8",
+    "@tailwindcss/vite": "4.3.4",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "4.7.0",
     "electron": "^36.0.0",
     "electron-builder": "^26.0.12",
     "esbuild": "^0.25.12",
-    "typescript": "^5.7.3"
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "tailwindcss": "4.3.4",
+    "typescript": "^5.7.3",
+    "vite": "6.4.5"
   },
   "dependencies": {
     "@crescent/licensing": "0.1.0",

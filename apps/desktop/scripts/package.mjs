@@ -132,10 +132,15 @@ if (target === 'win' || process.env.NXGEN_BUNDLE_POSTGRES === '1') {
   for (const dir of ['bin', 'lib', 'share']) cpSync(join(native, dir), join(postgres, dir), { recursive: true, verbatimSymlinks: true });
 }
 
+step('Smart Installer screens');
+run(process.execPath, [join(desktop, 'scripts', 'build-installer-ui.mjs')], desktop);
+const installerUi = join(desktop, 'dist', 'installer-ui');
+if (!existsSync(join(installerUi, 'index.html'))) throw new Error('The Smart Installer screens did not build');
+
 step('App window');
 const appDir = join(stage, 'app');
 await esbuild({
-  entryPoints: [join(desktop, 'src', 'main.ts'), join(desktop, 'src', 'preload.ts')],
+  entryPoints: [join(desktop, 'src', 'main.ts'), join(desktop, 'src', 'preload.ts'), join(desktop, 'src', 'installer-preload.ts')],
   outdir: appDir,
   bundle: true,
   platform: 'node',
@@ -146,6 +151,8 @@ await esbuild({
     'process.env.NXGEN_LOCAL_BUILD': '"1"',
     // The AICAN License Portal this build activates against (key-only activation); empty → licence files only.
     'process.env.NXGEN_BUILD_PORTAL_URL': JSON.stringify(process.env.NXGEN_LICENSE_PORTAL_URL ?? ''),
+    // Shown by the Smart Installer and written into the release manifest.
+    'process.env.NXGEN_BUILD_NUMBER': JSON.stringify(process.env.NXGEN_BUILD_NUMBER ?? new Date().toISOString().slice(0, 10).replace(/-/g, '') + '.1'),
   },
   logLevel: 'warning',
 });
@@ -160,6 +167,7 @@ const copyResources = (resources) => {
   cpSync(server, join(resources, 'server'), { recursive: true, verbatimSymlinks: true });
   cpSync(join(stage, 'web'), join(resources, 'web'), { recursive: true });
   cpSync(join(server, 'config'), join(resources, 'config'), { recursive: true });
+  cpSync(installerUi, join(resources, 'installer-ui'), { recursive: true });
   if (cameraHelper) cpSync(cameraHelper, join(resources, 'camera-helper'), { recursive: true });
   if (idsPeak) cpSync(idsPeak, join(resources, 'ids-peak'), { recursive: true });
   if (postgres) cpSync(postgres, join(resources, 'postgres'), { recursive: true, verbatimSymlinks: true });

@@ -103,6 +103,21 @@ activation screen with the key filled in: **Save Activation Request** → carry 
 `tools/license-portal` issues the `.nxlic` locked to that PC → **Select License File**. A build made with
 `NXGEN_LICENSE_PORTAL_URL` activates online with the key alone instead (sites with internet).
 
+## Smart Installer (in progress)
+
+The 12-step NxGen Smart Installer (`docs/smart-installer-plan.md`) replaces the standard setup pages. The wizard
+runs inside the NxGen app itself: `NxGen --smart-installer`. Phase 1 (screens 1–8, read-only checks) is built:
+
+- `npm run dev:installer` builds the screens (`apps/desktop/installer-ui` → `dist/installer-ui`) and opens the wizard
+  from the repository on this computer; nothing is installed. On macOS the scan is a development preview (several
+  checks report "Unknown").
+- The checks (`apps/desktop/src/installer/checks.ts`, `locations.ts`, `plan.ts`) are pure given a `Host`
+  (`host.ts`); `real-host.ts` answers from Windows (one PowerShell script) or Node. Tests: `npm test -w @crescent/desktop`.
+- The screens can be opened in a plain browser with a mock computer: `npx vite apps/desktop/installer-ui` then
+  `?screen=6&mock=warnings` (`mock=blocked`, `mock=existing`).
+- Smoke test in Electron: `NXGEN_INSTALLER_SMOKE_SHOT=/tmp/s.png NXGEN_INSTALLER_SCREEN=6 npx electron . --smart-installer`
+  in `apps/desktop` prints the real scan and saves a screenshot.
+
 Building the Windows installer (on the lab PC, one time):
 
 1. Install Node.js 22, Git, Python 3.10+ (tick "Add python.exe to PATH") and IDS peak; check the camera in IDS peak
