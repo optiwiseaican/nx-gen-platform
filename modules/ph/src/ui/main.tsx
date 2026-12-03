@@ -1772,8 +1772,12 @@ function Shell({ web, principal, deviceId, tab, onTab, children }: { web: string
 const EMPTY_DEVICE = { name: "", deviceIdentifier: "", manufacturer: "", model: "", serialNumber: "", location: "", probeCode: "", probeType: "", temperatureSensorId: "", pointCount: "5", reason: "", password: "" };
 
 /** Registers a pH meter in the core and, in one go, sets up what the app's device form asks for. */
-function AddDevice({ principal, open, onClose, onAdded }: { principal: Principal; open: boolean; onClose: () => void; onAdded: (result: { id: string; warning: string | null }) => void }) {
+function AddDevice({ principal, open, presetId, onClose, onAdded }: { principal: Principal; open: boolean; presetId?: string; onClose: () => void; onAdded: (result: { id: string; warning: string | null }) => void }) {
   const [form, setForm] = useState(EMPTY_DEVICE);
+  // Opened from an unregistered sender: start with the DEVICE_ID the meter sends.
+  useEffect(() => {
+    if (open && presetId) setForm((f) => (f.deviceIdentifier ? f : { ...f, deviceIdentifier: presetId }));
+  }, [open, presetId]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const canProbe = principal.permissions.includes("ph.probes");
@@ -4184,19 +4188,29 @@ function PacketMonitor({ ports }: { ports: string[] }) {
   useEffect(() => {
     if (paused) return;
     let stop = false;
+    let busy = false;
     const tick = async () => {
+      // One request at a time: on a slow link a second poll would fetch the same lines again.
+      if (busy) return;
+      busy = true;
       try {
         const q = new URLSearchParams({ after: String(after.current) });
         if (port) q.set("port", port);
         const r = await api<{ packets: PacketTraceRow[]; latestSeq: number }>(`/gateway/packets?${q}`);
         if (stop) return;
         if (r.packets.length) {
-          after.current = r.packets[r.packets.length - 1].seq;
-          setRows((prev) => [...prev, ...r.packets].slice(-MONITOR_KEEP));
+          after.current = Math.max(after.current, ...r.packets.map((x) => x.seq));
+          setRows((prev) => {
+            const bySeq = new Map(prev.map((x) => [x.seq, x]));
+            for (const x of r.packets) bySeq.set(x.seq, x);
+            return [...bySeq.values()].sort((a, b) => a.seq - b.seq).slice(-MONITOR_KEEP);
+          });
         }
         setError(null);
       } catch (e) {
         if (!stop) setError((e as Error).message);
+      } finally {
+        busy = false;
       }
     };
     void tick();
@@ -4454,7 +4468,7 @@ function ConnectionsPage({ principal, web }: { principal: Principal; web: string
                 <p className="font-mono font-semibold">{u.deviceIdentifier}</p>
                 <p className="text-xs text-[#566176]">
                   {u.count} packets rejected · last {fmtDate(u.lastSeenAt)} on {u.portPath}.{" "}
-                  {principal.permissions.includes("devices.manage") ? <a className="font-semibold text-[#5D5FEF] hover:underline" href="/modules/ph/?devices=1">Add it as a pH device ›</a> : "Register a device with this ID to accept its data."}
+                  {principal.permissions.includes("devices.manage") ? <a className="font-semibold text-[#5D5FEF] hover:underline" href={`/modules/ph/?devices=1&add=${encodeURIComponent(u.deviceIdentifier)}`}>Add it as a pH device ›</a> : "Register a device with this ID to accept its data."}
                 </p>
               </li>
             ))}
@@ -4508,7 +4522,8 @@ interface Boot {
 /** Dashboard and Devices share one polled data set and the Add Device dialog. */
 function DashboardArea({ boot, page }: { boot: Boot; page: "dashboard" | "devices" }) {
   const dash = useDashboard(boot.web);
-  const [adding, setAdding] = useState(false);
+  const presetId = new URLSearchParams(location.search).get("add") ?? undefined;
+  const [adding, setAdding] = useState(!!presetId && boot.principal.permissions.includes("devices.manage"));
   const [added, setAdded] = useState<{ id: string; warning: string | null } | null>(null);
   return (
     <WorkspaceShell web={boot.web} version={boot.version} principal={boot.principal} page={page} title={page === "devices" ? "Devices" : "Dashboard"} subtitle={page === "devices" ? "All registered pH meters, their link, battery, calibration and alerts" : undefined} status={dash}>
@@ -4528,6 +4543,7 @@ function DashboardArea({ boot, page }: { boot: Boot; page: "dashboard" | "device
       <AddDevice
         principal={boot.principal}
         open={adding}
+        presetId={presetId}
         onClose={() => setAdding(false)}
         onAdded={(r) => {
           setAdding(false);
