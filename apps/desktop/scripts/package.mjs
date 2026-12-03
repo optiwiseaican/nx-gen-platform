@@ -216,7 +216,11 @@ writeFileSync(join(appDir, 'package.json'), JSON.stringify({ name: 'nxgen', prod
 
 step(target === 'mac' ? 'Mac app' : 'Windows installer');
 const output = join(desktop, 'release');
-rmSync(output, { recursive: true, force: true });
+try {
+  rmSync(output, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+} catch (err) {
+  throw new Error(`Cannot replace ${output}: a file in it is in use. Close the NxGen setup / Smart Installer and NxGen if they are open (and an Explorer window showing that folder), then run the build again. (${err.code ?? err.message})`);
+}
 // Plain copies: packaging tools skip nested node_modules when given as resources.
 const copyResources = (resources) => {
   cpSync(server, join(resources, 'server'), { recursive: true, verbatimSymlinks: true });
