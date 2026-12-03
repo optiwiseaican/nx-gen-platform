@@ -45,7 +45,7 @@ function App() {
         setCtx(c);
         // ?screen=N jumps ahead: browser development with the mock, and the Electron smoke test.
         const wanted = Number(new URLSearchParams(location.search).get('screen'));
-        if (wanted > 1) await jumpTo(wanted, { ...choicesRef.current, installationType: 'NEW', locations: c.defaults });
+        if (wanted > 1) await jumpTo(wanted, { ...choicesRef.current, installationType: type, locations: installed ? { application: c.existing!.installDir ?? c.defaults.application, data: c.existing!.dataDir ?? c.defaults.data, backup: c.defaults.backup } : c.defaults });
       })
       .catch((e: Error) => setError(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -143,9 +143,10 @@ function App() {
   if (!ctx) return <Shell step={1} ctx={null} onClose={() => void api.quit()} footer={null}><p className="flex items-center gap-2 p-6 text-sm text-muted"><StatusIcon tone="progress" /> Starting the NxGen Smart Installer…</p></Shell>;
 
   const alreadyInstalled = !!ctx.existing && !ctx.existing.dataOnly;
+  const typeOk = alreadyInstalled ? choices.installationType === 'UPGRADE' : choices.installationType === 'NEW';
   const canNext =
     step === 1
-      ? !alreadyInstalled
+      ? typeOk
       : step === 2
         ? !!verification && (verification.ok || verification.development)
         : step === 3
@@ -228,7 +229,7 @@ function App() {
       {step === 7 && scan && <Prerequisites scan={scan} />}
       {step === 8 && <Plan plan={plan} ctx={ctx} />}
       {step > 8 && ctx.availableSteps <= 8 && <Locked step={step} />}
-      {step === 9 && ctx.availableSteps > 8 && <Installing progress={install} started={installStarted} />}
+      {step === 9 && ctx.availableSteps > 8 && <Installing progress={install} started={installStarted} upgrade={choices.installationType === 'UPGRADE'} />}
       {step === 10 && ctx.availableSteps > 8 && <InstallVerification report={installCheck} />}
       {step === 11 && ctx.availableSteps > 8 && <Evidence evidence={evidence} exported={evidenceExport} onExport={() => void api.exportEvidence().then((p) => p && setEvidenceExport(p)).catch((e: Error) => setEvidenceExport(`failed: ${e.message}`))} />}
       {step === 12 && ctx.availableSteps > 8 && <Complete ctx={ctx} verification={installCheck} activationKey={activationKey} keyError={keyError} onKey={setActivationKey} startNxGen={startNxGen} onStart={setStartNxGen} onReport={() => void api.openInstallationReport()} />}

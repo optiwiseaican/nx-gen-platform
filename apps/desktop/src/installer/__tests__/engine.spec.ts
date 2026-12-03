@@ -22,7 +22,7 @@ function fakeOps(fail: Partial<Record<keyof InstallOps, string>> = {}) {
     return name as string;
   };
   const ops = { logFile: null, log: () => undefined } as unknown as InstallOps;
-  for (const name of ['installCamera', 'copyProgram', 'removeProgram', 'createFolders', 'writeInstallRecord', 'removeInstallRecord', 'createDatabase', 'startDatabase', 'initializePlatform', 'startService', 'createShortcuts', 'removeShortcuts', 'registerUninstall', 'unregisterUninstall', 'stopAll'] as (keyof InstallOps)[])
+  for (const name of ['backupData', 'removeOldProgram', 'installCamera', 'copyProgram', 'removeProgram', 'createFolders', 'writeInstallRecord', 'removeInstallRecord', 'createDatabase', 'startDatabase', 'initializePlatform', 'startService', 'createShortcuts', 'removeShortcuts', 'registerUninstall', 'unregisterUninstall', 'stopAll'] as (keyof InstallOps)[])
     (ops as unknown as Record<string, unknown>)[name] = op(name);
   return { ops, calls };
 }
@@ -36,6 +36,20 @@ describe('install engine', () => {
     expect(r).toMatchObject({ state: 'DONE', warnings: 0, errors: 0 });
     expect(r.steps.every((s) => s.state === 'DONE')).toBe(true);
     expect(seen[0].steps[0].state).toBe('RUNNING');
+  });
+
+  it('an upgrade backs the records up first, then removes the earlier program, then installs', async () => {
+    const { ops, calls } = fakeOps();
+    const r = await runInstall(ops, { ...choices, installationType: 'UPGRADE' }, scan(false), () => undefined);
+    expect(calls.slice(0, 3)).toEqual(['backupData', 'removeOldProgram', 'copyProgram']);
+    expect(r.state).toBe('DONE');
+  });
+
+  it('an upgrade whose backup fails changes nothing', async () => {
+    const { ops, calls } = fakeOps({ backupData: 'database still running' });
+    const r = await runInstall(ops, { ...choices, installationType: 'UPGRADE' }, scan(false), () => undefined);
+    expect(r.state).toBe('FAILED');
+    expect(calls).toEqual(['backupData', 'stopAll']);
   });
 
   it('skips the camera step when the scan does not install it', async () => {
@@ -104,6 +118,32 @@ describe('installation on disk', () => {
     await i.removeInstallRecord();
     expect(readFileSync(fixed, 'utf8')).toBe('earlier');
     expect(existsSync(locations.data)).toBe(true);
+  });
+
+  it('upgrade: copies database and data to the backup folder and removes only the program folder', async () => {
+    mkdirSync(join(locations.data, 'database'), { recursive: true });
+    mkdirSync(join(locations.data, 'data', 'platform'), { recursive: true });
+    writeFileSync(join(locations.data, 'database', 'PG_VERSION'), '16');
+    writeFileSync(join(locations.data, 'data', 'platform', 'identity.json'), '{}');
+    const old = join(root, 'OldNxGen');
+    mkdirSync(join(old, 'resources'), { recursive: true });
+    writeFileSync(join(old, 'NxGen'), 'old');
+    const existing = { version: '2.0.0', installDir: old, dataDir: locations.data, installedBy: 'SMART_INSTALLER' as const, platformInstanceId: null, dataOnly: false };
+    const i = new Installation({ packageDir: pkg, locations, existing, programDataDir: join(root, 'ProgramData'), installationId: 'NXI-2026-UPG001', buildNumber: '1', localBuild: true, userDataPath: join(root, 'user'), trustedKeys: [], platform: 'linux' });
+    expect(await i.backupData()).toMatch(/^2 files/);
+    expect(existsSync(join(locations.backup, 'pre-upgrade-NXI-2026-UPG001', 'database', 'PG_VERSION'))).toBe(true);
+    expect(await i.removeOldProgram()).toMatch(/records untouched/);
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(join(locations.data, 'database', 'PG_VERSION'))).toBe(true);
+
+    // A folder that is not an NxGen program, or that holds the data folder, is refused.
+    const other = join(root, 'Other');
+    mkdirSync(other);
+    writeFileSync(join(other, 'file.txt'), 'x');
+    const refuse = (installDir: string) => new Installation({ ...i.o, existing: { ...existing, installDir } }).removeOldProgram();
+    await expect(refuse(other)).rejects.toThrow(/does not look like/);
+    await expect(refuse(root)).rejects.toThrow(/inside the program folder/);
+    expect(existsSync(join(other, 'file.txt'))).toBe(true);
   });
 
   it('accepts only an NXG activation key', () => {

@@ -27,7 +27,7 @@ interface WindowsFacts {
   firewallEnabled: boolean | null;
   vcRuntime: { installed: boolean; version: string | null };
   idsPeak: { installed: boolean; version: string | null };
-  nxgen: { installLocation: string | null; version: string | null } | null;
+  nxgen: { installLocation: string | null; version: string | null; key: string | null } | null;
 }
 
 /** One script, one process: every fact the checks need from Windows, as JSON. */
@@ -62,7 +62,7 @@ $ids = $uninst | Where-Object { $_.DisplayName -like 'IDS peak*' } | Select-Obje
 $idsInfo = @{ installed = ($ids -ne $null); version = $ids.DisplayVersion }
 $nx = $uninst | Where-Object { $_.DisplayName -eq 'NxGen' -or $_.DisplayName -like 'NxGen *' } | Select-Object -First 1
 $nxInfo = $null
-if ($nx) { $nxInfo = @{ installLocation = $nx.InstallLocation; version = $nx.DisplayVersion } }
+if ($nx) { $nxInfo = @{ installLocation = $nx.InstallLocation; version = $nx.DisplayVersion; key = ($nx.PSPath -replace '^.*::', '' -replace '^HKEY_LOCAL_MACHINE', 'HKLM') } }
 @{
   displayVersion = $cv.DisplayVersion; productName = $cv.ProductName; elevated = $elevated; pendingRestart = [bool]$pending
   timeSource = $src; timeSynchronized = $sync; timeOffsetSeconds = $offset; sleepOnAcMinutes = $sleep
@@ -187,7 +187,7 @@ export function createRealHost(options: RealHostOptions): Host {
       }
       const smart = existsSync(path.join(dataDir, 'install.json'));
       if (f?.nxgen) {
-        return { version: f.nxgen.version ?? reportVersion, installDir: f.nxgen.installLocation, dataDir, installedBy: smart ? 'SMART_INSTALLER' : 'STANDARD_SETUP', platformInstanceId, dataOnly: false };
+        return { version: f.nxgen.version ?? reportVersion, installDir: f.nxgen.installLocation, dataDir, installedBy: smart ? 'SMART_INSTALLER' : 'STANDARD_SETUP', platformInstanceId, registryKey: f.nxgen.key ?? null, dataOnly: false };
       }
       if (hasData) return { version: reportVersion, installDir: null, dataDir, installedBy: smart ? 'SMART_INSTALLER' : 'UNKNOWN', platformInstanceId, dataOnly: true };
       return null;

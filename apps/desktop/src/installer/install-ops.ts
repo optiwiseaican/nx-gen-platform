@@ -20,7 +20,7 @@ import { SERVICE_PORT } from './checks';
 import type { InstallOps } from './engine';
 import { fileMismatches, MANIFEST_FILE, parseManifest, withoutAsar } from './manifest';
 import { PRODUCT_VERSION, PUBLISHER } from './product';
-import type { InstallationVerificationReport, Locations, VerificationGroup, VerificationItem } from './types';
+import type { ExistingInstallation, InstallationVerificationReport, Locations, VerificationGroup, VerificationItem } from './types';
 
 const run = promisify(execFile);
 
@@ -35,6 +35,8 @@ export interface InstallationOptions {
   /** The unpacked package: NxGen.exe, resources\, manifest.json. */
   packageDir: string;
   locations: Locations;
+  /** The installation being upgraded (null for a new installation). */
+  existing?: ExistingInstallation | null;
   /** C:\ProgramData\NxGen: install.json is always written here. */
   programDataDir: string;
   installationId: string;
@@ -123,6 +125,60 @@ export class Installation implements InstallOps {
   }
 
   // ---- steps ------------------------------------------------------------------------------------
+
+  async backupData(): Promise<string> {
+    const target = path.join(this.o.locations.backup, `pre-upgrade-${this.o.installationId}`);
+    if (existsSync(path.join(this.dataDir, 'database', 'pgdata', 'postmaster.pid')) && (await this.oldDatabaseRunning()))
+      throw new Error('The NxGen database is still running. Close NxGen on this computer (every Windows user), then run the setup again.');
+    let bytes = 0;
+    let files = 0;
+    for (const part of ['database', 'data']) {
+      const from = path.join(this.dataDir, part);
+      if (!existsSync(from)) continue;
+      await cp(from, path.join(target, part), { recursive: true, force: true });
+      const walk = (d: string) => {
+        for (const name of readdirSync(d)) {
+          const full = path.join(d, name);
+          const st = statSync(full);
+          if (st.isDirectory()) walk(full);
+          else {
+            files++;
+            bytes += st.size;
+          }
+        }
+      };
+      walk(path.join(target, part));
+    }
+    if (!files) return 'Nothing to back up yet';
+    return `${files} files, ${Math.round(bytes / 1024 ** 2)} MB → ${target}`;
+  }
+
+  /** Whether a database server is using the data folder (asked with the package's own pg_ctl). */
+  private async oldDatabaseRunning(): Promise<boolean> {
+    const bin = path.join(this.o.packageDir, 'resources', 'postgres');
+    if (!LocalDatabase.available(bin, this.platform)) return false;
+    return new LocalDatabase({ binariesDir: bin, dir: path.join(this.dataDir, 'database'), platform: this.platform }).isRunning();
+  }
+
+  async removeOldProgram(): Promise<string> {
+    const dir = this.o.existing?.installDir ?? this.o.locations.application;
+    if (!existsSync(dir)) return 'Already removed';
+    const w = this.win ? path.win32 : path;
+    const norm = (p: string) => w.normalize(p).replace(/[\\/]+$/, '').toLowerCase();
+    // The folder is removed only when it is an NxGen program folder and holds no records.
+    if (norm(dir).length <= 3 || w.dirname(norm(dir)) === norm(dir)) throw new Error(`${dir} is a drive root`);
+    if (norm(this.dataDir) === norm(dir) || norm(this.dataDir).startsWith(norm(dir) + w.sep)) throw new Error(`The data folder (${this.dataDir}) is inside the program folder; nothing was removed`);
+    if (!existsSync(path.join(dir, this.win ? 'NxGen.exe' : 'NxGen')) || !existsSync(path.join(dir, 'resources')))
+      throw new Error(`${dir} does not look like an NxGen program folder. Uninstall NxGen in Windows Settings → Apps, then run the setup again.`);
+    // Not with the earlier setup's own uninstaller: it closes every running NxGen.exe, and this installer is one.
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    if (existsSync(path.join(dir, this.win ? 'NxGen.exe' : 'NxGen'))) throw new Error(`${dir} could not be removed: a file in it is in use. Close NxGen and run the setup again.`);
+    // The earlier setup's entry in Windows "Apps" (ours is written later under its own name).
+    const key = this.o.existing?.registryKey;
+    if (this.win && key && /\\Uninstall\\[^\\]+$/i.test(key) && key.toLowerCase() !== UNINSTALL_KEY.toLowerCase())
+      await run('reg', ['delete', key, '/f'], { windowsHide: true }).catch((e) => this.log(`  the earlier Windows entry ${key} was not removed: ${(e as Error).message}`));
+    return 'Program folder and its Windows entry removed; records untouched';
+  }
 
   async installCamera(): Promise<string> {
     const dir = path.join(this.o.packageDir, 'resources', 'ids-peak');

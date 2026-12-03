@@ -116,9 +116,13 @@ documents (JSON, with a SHA-256 manifest) to `<data>\installation\<installation 
 run installed; the data folder is never removed. Log: `C:\ProgramData\NxGen\logs\installer-<id>.log`.
 Uninstall: Windows Settings → Apps → NxGen (`NxGen.exe --uninstall`); the data folder is kept.
 
-Not built yet: Upgrade and Repair (uninstall the old NxGen first; records are kept and reused), silent install, PDF
+Upgrade (NxGen already installed, by either setup): the wizard copies `database\` and `data\` to
+`<backup>\pre-upgrade-<id>\`, removes the earlier program folder and its Windows entry, then installs as above; the
+records stay where they are. Close NxGen first.
+
+Not built yet: Repair, silent install, PDF
 evidence, Windows services, a signed release manifest and a code-signed setup (a build made on site shows both as
-warnings). `NxGen-Standard-Setup-2.0.0.exe`, the earlier standard Windows setup, is still built as a fallback.
+warnings). The setup files are not compressed (about 0.5 GB) so that they unpack quickly. `NxGen-Standard-Setup-2.0.0.exe`, the earlier standard Windows setup, is still built as a fallback.
 
 - `npm run dev:installer` builds the screens (`apps/desktop/installer-ui` → `dist/installer-ui`) and opens the wizard
   from the repository on this computer; it stops after the plan (screen 8) and nothing is installed. On macOS the

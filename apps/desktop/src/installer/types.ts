@@ -83,6 +83,8 @@ export interface ExistingInstallation {
   /** How it was installed: the standard setup of 2.0.0, or a Smart Installer run. */
   installedBy: 'STANDARD_SETUP' | 'SMART_INSTALLER' | 'UNKNOWN';
   platformInstanceId: string | null;
+  /** Its entry under HKLM …\Uninstall (Windows "Apps"), removed when it is upgraded. */
+  registryKey?: string | null;
   /** The data folder exists but no program does (reinstall after removal). */
   dataOnly: boolean;
 }

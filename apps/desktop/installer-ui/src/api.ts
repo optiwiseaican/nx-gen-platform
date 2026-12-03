@@ -134,6 +134,7 @@ function mockApi(): Api {
     install: async (choices: InstallerChoices) => {
       const fail = mode === 'installfail';
       const labels: [string, string, string][] = [
+        ...(choices.installationType === 'UPGRADE' ? ([['BACKUP', 'Back up the database and data', '1,204 files, 86 MB → C:\\ProgramData\\NxGen\\backups\\pre-upgrade-NXI-2026-A3F9C2'], ['OLD_PROGRAM', 'Remove the earlier NxGen program', 'Program folder and its Windows entry removed; records untouched']] as [string, string, string][]) : []),
         ['CAMERA', 'IDS camera software', 'Installed'],
         ['PROGRAM', 'NxGen application', `1,412 files, 612 MB → ${choices.locations.application}`],
         ['FOLDERS', 'Controlled-data and backup folders', `${choices.locations.data}; ${choices.locations.backup} — Users group: modify`],
@@ -151,7 +152,7 @@ function mockApi(): Api {
         p.steps[i].state = 'RUNNING';
         emit();
         await sleep(q.has('fast') ? 10 : 700);
-        if (fail && i === 6) {
+        if (fail && labels[i][0] === 'PLATFORM') {
           p.steps[i] = { ...p.steps[i], state: 'FAILED', detail: 'The Platform Instance identity on this computer is damaged; it is never regenerated' };
           for (const x of p.steps.slice(i + 1)) x.state = 'SKIPPED';
           Object.assign(p, { state: 'FAILED', errors: 1, error: `${p.steps[i].label}: ${p.steps[i].detail}`, rolledBack: true, finishedAt: new Date().toISOString() });

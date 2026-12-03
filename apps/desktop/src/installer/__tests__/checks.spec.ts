@@ -151,13 +151,13 @@ describe('system scan', () => {
     const host = fakeHost({ existingNxGen: async () => existing, idsPeak: async () => ({ installed: true, version: '2.15' }) });
     const c = choices({ installationType: 'UPGRADE', locations: { application: 'C:\\Program Files\\NxGen', data: 'C:\\ProgramData\\NxGen', backup: 'E:\\NxGenBackup' } });
     const scan = await runScan(host, c, await okLocations(host, c));
-    expect(byId(scan, 'EXISTING')).toMatchObject({ status: 'PASS', detail: expect.stringContaining('backed up') });
+    expect(byId(scan, 'EXISTING')).toMatchObject({ status: 'PASS', detail: expect.stringContaining('backup folder') });
     expect(byId(scan, 'DATABASE_ENGINE').action).toBe('ALREADY_INSTALLED');
     expect(scan.prerequisites.every((p) => p.action === 'ALREADY_INSTALLED')).toBe(true);
     const plan = buildPlan(c, scan, 11);
     expect(plan.steps.map((s) => s.label)).toEqual([
-      'Back up the existing NxGen database',
-      'Stop NxGen',
+      'Back up the database and data',
+      'Remove the earlier NxGen program',
       'Replace the NxGen program files',
       'Update the database schema',
       'Verify the licensing trust keys',

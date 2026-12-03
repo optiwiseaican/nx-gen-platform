@@ -168,8 +168,10 @@ export function openSmartInstaller(options: { configDir: string; localBuild: boo
   h('install', async (choices: InstallerChoices, scan: ScanResult): Promise<InstallProgress> => {
     const ctx = await getContext();
     if (!canInstall || !packageDir) throw new Error('This build of the Smart Installer has no package to install from.');
-    if (choices.installationType !== 'NEW') throw new Error('Upgrade and Repair are not in this build yet: uninstall NxGen in Windows Settings → Apps (records are kept), then run the setup again.');
-    if (ctx.existing && !ctx.existing.dataOnly) throw new Error('NxGen is already installed on this computer.');
+    const installed = !!ctx.existing && !ctx.existing.dataOnly;
+    if (choices.installationType === 'REPAIR') throw new Error('Repair is not in this build yet.');
+    if (choices.installationType === 'UPGRADE' && !installed) throw new Error('There is no NxGen on this computer to upgrade.');
+    if (choices.installationType === 'NEW' && installed) throw new Error('NxGen is already installed on this computer: choose Upgrade.');
     if (scan.readiness === 'BLOCKED') throw new Error('The system scan found blocking issues.');
     if (installing) throw new Error('The installation is already running.');
     installing = true;
@@ -180,6 +182,7 @@ export function openSmartInstaller(options: { configDir: string; localBuild: boo
     installation = new Installation({
       packageDir,
       locations: choices.locations,
+      existing: choices.installationType === 'UPGRADE' ? ctx.existing : null,
       programDataDir,
       installationId,
       buildNumber: BUILD_NUMBER,

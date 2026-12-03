@@ -19,8 +19,8 @@ export function buildPlan(choices: InstallerChoices, scan: ScanResult, migration
   const add = (label: string, detail?: string) => steps.push(detail ? `${label}\u0000${detail}` : label);
 
   if (type === 'UPGRADE') {
-    add('Back up the existing NxGen database', `pg_dump into ${choices.locations.backup}`);
-    add('Stop NxGen', 'The running NxGen window and its services');
+    add('Back up the database and data', `A copy in ${choices.locations.backup}, before anything changes`);
+    add('Remove the earlier NxGen program', 'Program folder and Windows entry; records are not touched');
   }
   if (type === 'REPAIR') add('Check every program file against the signed manifest', 'Only damaged or missing files are replaced');
   if (installs('VC_RUNTIME')) add('Install the Microsoft Visual C++ runtime', 'Silent; needed by the built-in database');

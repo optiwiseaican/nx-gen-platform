@@ -48,14 +48,14 @@ export function Welcome({ ctx, choices, onChoices }: { ctx: InstallerContext; ch
           <Radio checked={false} disabled onSelect={() => set('REPAIR')} title="Repair Existing Installation">
             {installed ? 'Not in this build of the Smart Installer yet.' : 'No installation to repair.'}
           </Radio>
-          <Radio checked={false} disabled onSelect={() => set('UPGRADE')} title="Upgrade Existing Installation">
-            {installed ? 'Not in this build of the Smart Installer yet.' : 'No installation to upgrade.'}
+          <Radio checked={choices.installationType === 'UPGRADE'} disabled={!installed} onSelect={() => set('UPGRADE')} title="Upgrade Existing Installation">
+            {installed ? `Replace NxGen ${ex!.version ?? ''} with this build; records are backed up and kept.` : 'No installation to upgrade.'}
           </Radio>
         </div>
         {installed && (
           <div className="mt-3">
-            <Callout tone="warn" title={`NxGen ${ex!.version ?? ''} is already installed on this computer.`}>
-              Upgrading and repairing are not in this build yet. To install this version: close NxGen, uninstall it in Windows Settings → Apps → NxGen (your records in {ex!.dataDir ?? 'the data folder'} are kept), then run this setup again. The new installation reuses the records.
+            <Callout tone="info" title={`NxGen ${ex!.version ?? ''} is already installed on this computer.`}>
+              The setup will copy the database and data to the backup folder, remove the earlier program and install this build in its place. Your records in {ex!.dataDir ?? 'the data folder'} are kept. Close NxGen before you continue.
             </Callout>
           </div>
         )}
@@ -426,7 +426,7 @@ export function useLocationReport(choices: InstallerChoices, active: boolean) {
 // 9 ---------------------------------------------------------------------------
 const STEP_WORD: Record<InstallProgress['steps'][number]['state'], string> = { PENDING: 'Pending', RUNNING: 'In progress…', DONE: 'Completed', WARNING: 'Warning', SKIPPED: 'Not run', FAILED: 'Failed' };
 
-export function Installing({ progress, started }: { progress: InstallProgress | null; started: boolean }) {
+export function Installing({ progress, started, upgrade }: { progress: InstallProgress | null; started: boolean; upgrade?: boolean }) {
   const [now, setNow] = useState(Date.now());
   const running = !progress || progress.state === 'RUNNING';
   useEffect(() => {
@@ -452,7 +452,7 @@ export function Installing({ progress, started }: { progress: InstallProgress | 
         <span className="w-10 text-right text-sm font-bold tabular-nums">{pct}%</span>
       </div>
       <div className="grid gap-4 md:grid-cols-[1fr_14rem]">
-        <ul className="grid content-start gap-0.5 text-sm">
+        <ul className="grid min-w-0 content-start gap-0.5 text-sm">
           {steps.map((s) => (
             <li key={s.id} className="flex items-start gap-2 py-0.5">
               <StatusIcon tone={s.state === 'DONE' ? 'pass' : s.state === 'WARNING' ? 'warn' : s.state === 'FAILED' ? 'fail' : s.state === 'RUNNING' ? 'progress' : 'pending'} className="mt-0.5 h-4 w-4 shrink-0" />
@@ -491,6 +491,7 @@ export function Installing({ progress, started }: { progress: InstallProgress | 
           <Callout tone="fail" title="NxGen was not installed.">
             <p>{progress!.error}</p>
             <p className="mt-1">{progress!.rolledBack ? 'What this run had installed (program files, shortcuts, Windows entry) was removed again. The data folder is left as it is; no records were deleted.' : ''}</p>
+            {upgrade && progress!.steps.some((s) => s.id === 'OLD_PROGRAM' && s.state === 'DONE') && <p className="mt-1 font-bold text-ink">The earlier NxGen program had already been removed, so NxGen is not installed now. Your records and their backup are intact: fix the cause and run the setup again.</p>}
             {progress!.logFile && <p className="mt-1 font-mono text-xs select-text">Log: {progress!.logFile}</p>}
           </Callout>
         ) : progress?.state === 'DONE' ? (

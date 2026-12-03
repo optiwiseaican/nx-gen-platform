@@ -9,6 +9,10 @@
 import type { InstallerChoices, InstallProgress, InstallStep, ScanResult } from './types';
 
 export interface InstallOps {
+  /** Upgrade: copies the database and data folders into the backup folder before anything changes. */
+  backupData(): Promise<string>;
+  /** Upgrade: removes the earlier program (its own uninstaller, or the folder); never the data folder. */
+  removeOldProgram(): Promise<string>;
   /** Silent IDS peak setup from the package; resolves with what happened. */
   installCamera(): Promise<string>;
   copyProgram(): Promise<string>;
@@ -44,6 +48,10 @@ interface StepDef {
 export function installSteps(ops: InstallOps, choices: InstallerChoices, scan: ScanResult): StepDef[] {
   const installs = (id: string) => scan.prerequisites.some((p) => p.id === id && p.action === 'INSTALL');
   const steps: StepDef[] = [];
+  // An upgrade first secures the records, then takes the earlier program away. Neither can be undone by a
+  // rollback: a failure after this point leaves the records and their backup, and the setup is run again.
+  if (choices.installationType === 'UPGRADE')
+    steps.push({ id: 'BACKUP', label: 'Back up the database and data', run: () => ops.backupData() }, { id: 'OLD_PROGRAM', label: 'Remove the earlier NxGen program', run: () => ops.removeOldProgram() });
   if (installs('CAMERA') && choices.installCamera) steps.push({ id: 'CAMERA', label: 'IDS camera software', run: () => ops.installCamera(), optional: true });
   steps.push(
     { id: 'PROGRAM', label: 'NxGen application', run: () => ops.copyProgram(), undo: () => ops.removeProgram() },

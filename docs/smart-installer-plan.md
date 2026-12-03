@@ -190,7 +190,14 @@ Deliberately different from the earlier sections, for now: rollback never remove
 created in the same run); the Visual C++ runtime is not carried, so a missing one is a warning; the activation key is
 asked on screen 12 but the `.nxreq` is still saved in NxGen; evidence is JSON only and not signed with the platform key.
 
-Not built: Upgrade, Repair, silent mode, PDF evidence, release-manifest signing, Windows services and locked-down
+Upgrade (3 Dec 2026): backup by file copy of `database\` and `data\` into `<backup>\pre-upgrade-<id>\` (the
+database must be stopped), then the earlier program folder and its Uninstall registry key are removed directly —
+**not** with the NSIS uninstaller, which runs `taskkill /im NxGen.exe` and would close the wizard — then the
+new-installation steps. After the old program is removed a failure cannot restore it; records and backup remain.
+The build stores the setup uncompressed and prunes typings/source maps/readmes from the service's `node_modules`
+to shorten unpacking (first Windows run: about three minutes on battery).
+
+Not built: Repair, silent mode, PDF evidence, release-manifest signing, Windows services and locked-down
 permissions, Authenticode. Assumptions while decisions 1–6 are open: publisher "AICAN"; no code signature (warning);
 IDS peak installed when the package carries it.
 

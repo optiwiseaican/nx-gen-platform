@@ -60,6 +60,24 @@ for (const [name, dir] of [['@crescent/licensing', 'packages/licensing'], ['@cre
 const serverPkg = JSON.parse(readFileSync(join(serverSrc, 'package.json'), 'utf8'));
 writeFileSync(join(server, 'package.json'), JSON.stringify({ name: 'nxgen-service', version: '2.0.0', private: true, main: 'dist/main.js', dependencies: { ...serverPkg.dependencies, ...packed } }, null, 2));
 npm(['install', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock'], server);
+// Files Node never loads (typings, source maps, readmes): about half of the service's files. Fewer files make
+// the setup unpack and copy faster, and give the antivirus less to scan. Licence files stay.
+{
+  const unused = /\.(ts|mts|cts|map|md|markdown)$/i;
+  let removed = 0;
+  const prune = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) prune(full);
+      else if (entry.isFile() && unused.test(entry.name) && !/^licen[sc]e/i.test(entry.name)) {
+        rmSync(full);
+        removed++;
+      }
+    }
+  };
+  prune(join(server, 'node_modules'));
+  console.log(`Removed ${removed} files the service never loads (typings, source maps, readmes)`);
+}
 
 step('Screens');
 const webSrc = join(repo, 'apps', 'web');
@@ -261,6 +279,9 @@ await electronBuilder({
     electronVersion,
     electronDist: join(repo, 'node_modules', 'electron', 'dist'),
     npmRebuild: false,
+    // Not compressed: the setup then unpacks without the slow decompression step (several times faster to start
+    // on a lab PC), at the price of a larger setup file. It travels by USB stick, not by download.
+    compression: 'store',
     directories: { output, buildResources: join(desktop, 'build') },
     files: ['**/*'],
     ...platformConfig,

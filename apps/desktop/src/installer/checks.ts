@@ -220,7 +220,7 @@ const PROBES: Probe[] = [
       const value = existing.dataOnly ? `Data folder only (${existing.dataDir})` : `NxGen ${existing.version ?? '?'} in ${existing.installDir ?? existing.dataDir}`;
       if (choices.installationType === 'NEW' && !existing.dataOnly) return result(this, 'SOFTWARE', 'FAIL', value, 'NxGen is already installed on this computer: choose Upgrade or Repair, or uninstall it first.');
       if (choices.installationType === 'NEW') return result(this, 'SOFTWARE', 'WARNING', value, 'An earlier installation left its data folder. The new installation will reuse it (records are never deleted).');
-      return result(this, 'SOFTWARE', 'PASS', value, existing.installedBy === 'STANDARD_SETUP' ? 'Installed by the standard setup; its database is backed up before anything changes.' : undefined);
+      return result(this, 'SOFTWARE', 'PASS', value, 'The database and data are copied to the backup folder before anything changes; records are kept.');
     },
   },
 ];
