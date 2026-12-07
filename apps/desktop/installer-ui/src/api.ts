@@ -137,10 +137,11 @@ function mockApi(): Api {
         ...(choices.installationType === 'UPGRADE' ? ([['BACKUP', 'Back up the database and data', '1,204 files, 86 MB → C:\\ProgramData\\NxGen\\backups\\pre-upgrade-NXI-2026-A3F9C2'], ['OLD_PROGRAM', 'Remove the earlier NxGen program', 'Program folder and its Windows entry removed; records untouched']] as [string, string, string][]) : []),
         ['CAMERA', 'IDS camera software', 'Installed'],
         ['PROGRAM', 'NxGen application', `1,412 files, 612 MB → ${choices.locations.application}`],
-        ['FOLDERS', 'Controlled-data and backup folders', `${choices.locations.data}; ${choices.locations.backup} — Users group: modify`],
+        ['WINDOWS_SERVICE', 'NxGen Windows service', 'Service "NxGen", account NT SERVICE\\NxGen, starts with Windows'],
+        ['FOLDERS', 'Controlled-data and backup folders, closed to Windows users', `${choices.locations.data}; ${choices.locations.backup} — NT SERVICE\\NxGen, SYSTEM and Administrators only`],
         ['RECORD', 'Installation locations', 'C:\\ProgramData\\NxGen\\install.json'],
         ['DATABASE_ENGINE', 'NxGen database engine', 'PostgreSQL 16 cluster created; random password; 127.0.0.1:47811 only'],
-        ['DATABASE_START', 'Start the database', 'Running on 127.0.0.1:47811'],
+        ['DATABASE_START', 'Start the database', 'Running on 127.0.0.1:47811 inside the Windows service "NxGen"'],
         ['PLATFORM', 'Platform Instance identity and trust keys', 'Platform Instance NXG-PLT-1C0A-D394'],
         ['SERVICE', 'NxGen service and database schema', 'Schema applied; service answering on 127.0.0.1:47810 (licence: not activated yet)'],
         ['SHORTCUTS', 'Shortcuts', 'Start menu and desktop, for all users'],
@@ -178,7 +179,7 @@ function mockApi(): Api {
         groups: [
           { id: 'FILES', title: 'Platform files', items: [{ label: 'Program files match the package manifest', status: 'PASS', detail: '1,412 files, SHA-256' }, { label: 'NxGen service', status: 'PASS' }, { label: 'NxGen screens', status: 'PASS' }, { label: 'Database engine', status: 'PASS' }, { label: 'Camera helper', status: 'PASS' }] },
           { id: 'DATABASE', title: 'Database', items: [{ label: 'Database service', status: 'PASS', detail: 'Running' }, { label: 'Database connection', status: 'PASS', detail: 'PostgreSQL 16.4' }, { label: 'Schema version', status: 'PASS', detail: '11 migrations applied (latest 011)' }, { label: 'Read / write test', status: 'PASS', detail: 'Temporary table written and read back' }] },
-          { id: 'SECURITY', title: 'Security', items: [{ label: 'Database listens on this computer only', status: 'PASS', detail: '127.0.0.1:47811, password (scram-sha-256)' }, { label: 'Database credentials', status: 'PASS' }, { label: 'Data folder writable', status: 'PASS' }, { label: 'Backup folder writable', status: 'PASS' }, { label: 'Folder permissions', status: 'WARNING', detail: 'Every Windows user of this computer can modify the NxGen data folder (as with the standard setup). Restricting it needs NxGen to run as a Windows service; restrict Windows sign-in to laboratory staff until then.' }] },
+          { id: 'SECURITY', title: 'Security', items: [{ label: 'Database listens on this computer only', status: 'PASS', detail: '127.0.0.1:47811, password (scram-sha-256)' }, { label: 'Database credentials', status: 'PASS' }, { label: 'Data folder writable', status: 'PASS' }, { label: 'Backup folder writable', status: 'PASS' }, { label: 'Records closed to Windows users: database', status: 'PASS', detail: 'No access for ordinary Windows users' }, { label: 'Records closed to Windows users: data, keys and licences', status: 'PASS', detail: 'No access for ordinary Windows users' }, { label: 'Records closed to Windows users: backups', status: 'PASS', detail: 'No access for ordinary Windows users' }] },
           { id: 'SERVICES', title: 'Platform services', items: [{ label: 'NxGen service answering', status: 'PASS', detail: 'Licensing service: waiting for activation' }, { label: 'Platform Instance identity', status: 'PASS', detail: 'created NXG-PLT-1C0A-D394' }, { label: 'Data folder writable', status: 'PASS' }, { label: 'NxGen service files', status: 'PASS', detail: '11 migrations' }, { label: 'Database reachable', status: 'PASS', detail: 'PostgreSQL 16.4' }, { label: 'Trusted license-signing keys', status: 'PASS', detail: '1' }] },
         ],
       };

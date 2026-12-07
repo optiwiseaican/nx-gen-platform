@@ -185,6 +185,10 @@ export interface VerificationItem {
   label: string;
   status: CheckStatus;
   detail?: string;
+  /** How it was checked, what was expected and what was found: recorded in the evidence reports. */
+  method?: string;
+  expected?: string;
+  actual?: string;
 }
 
 export interface VerificationGroup {

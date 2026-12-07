@@ -123,9 +123,14 @@ const PROBES: Probe[] = [
   {
     id: 'PORTS',
     label: 'Network Ports',
-    async run(host) {
+    async run(host, choices) {
       const svc = await host.port(SERVICE_PORT);
       const db = await host.port(DATABASE_PORT);
+      // An installed NxGen runs as a Windows service, so its own ports are in use: the upgrade stops it first.
+      const existing = choices.installationType === 'NEW' ? null : await host.existingNxGen();
+      const own = (p: typeof svc) => p.free || /^(nxgen|postgres)(\.exe)?$/i.test(p.owner ?? '');
+      if (existing && !existing.dataOnly && (!svc.free || !db.free) && own(svc) && own(db))
+        return result(this, 'ENVIRONMENT', 'PASS', 'In use by the installed NxGen', 'The installed NxGen is stopped before anything is changed, and started again afterwards.');
       const busy = [
         ...(svc.free ? [] : [`${SERVICE_PORT} (NxGen service)${svc.owner ? ` used by ${svc.owner}` : ''}`]),
         ...(db.free ? [] : [`${DATABASE_PORT} (NxGen database)${db.owner ? ` used by ${db.owner}` : ''}`]),
@@ -202,7 +207,7 @@ const PROBES: Probe[] = [
     async run(host, choices) {
       const ids = await host.idsPeak();
       const bundled = await host.idsPeakBundled();
-      if (ids.installed) return result(this, 'SOFTWARE', 'PASS', `Installed${ids.version ? ` (IDS peak ${ids.version})` : ''}`, 'Used by the TLC lamp box camera.', 'ALREADY_INSTALLED');
+      if (ids.installed) return result(this, 'SOFTWARE', 'PASS', `Installed${ids.version ? ` (${ids.name ?? 'IDS peak'} ${ids.version})` : ''}`, 'Used by the TLC lamp box camera.', 'ALREADY_INSTALLED');
       if (!choices.installCamera) return result(this, 'SOFTWARE', 'INFO', 'Not installed', 'Only needed for the TLC lamp box camera; can be added later.');
       if (bundled) return result(this, 'SOFTWARE', 'PASS', 'Not installed', 'IDS peak is included in the package and installed automatically.', 'WILL_INSTALL');
       return result(this, 'SOFTWARE', 'WARNING', 'Not installed', 'This package does not carry IDS peak. The TLC camera will not work until IDS peak is installed separately.');

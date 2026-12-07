@@ -3,7 +3,8 @@
 //   Windows (x64):         npm run package:win
 //     NxGen-Setup-<v>.exe           the Smart Installer: a stub that unpacks NxGen and opens its own
 //                                   installation wizard (docs/smart-installer-plan.md)
-//     NxGen-Standard-Setup-<v>.exe  the earlier standard Windows setup (NSIS pages), kept as a fallback
+//   The earlier standard Windows setup (NSIS pages) is no longer built: it runs NxGen as the signed-in user
+//   with the record folders open to every Windows user. NXGEN_STANDARD_SETUP=1 still builds it for a test.
 // Everything is assembled in a temporary folder, so running dev servers are not disturbed.
 // Windows builds must be made on Windows: the camera helper (nxgen-camera.exe, IDS peak) and the
 // service's native modules are built for the machine they are packaged on.
@@ -211,6 +212,41 @@ const writeManifest = (appOutDir) => {
   console.log(`Release manifest: ${files.length} files`);
 };
 
+// What the NxGen Windows service runs: the same build settings as the app window, as a plain script beside
+// the app (resources\service-host\service-host.js), started by NxGen.exe as Node.
+const serviceHost = join(stage, 'service-host');
+await esbuild({
+  entryPoints: [join(desktop, 'src', 'service-host.ts')],
+  outdir: serviceHost,
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  target: 'node22',
+  define: {
+    'process.env.NXGEN_LOCAL_BUILD': '"1"',
+    'process.env.NXGEN_BUILD_PORTAL_URL': JSON.stringify(process.env.NXGEN_LICENSE_PORTAL_URL ?? ''),
+  },
+  logLevel: 'warning',
+});
+
+// The Windows service itself (resources\service\NxGenService.exe): a small program Windows can start and
+// stop, compiled here with the C# compiler that is part of Windows (.NET Framework 4).
+let serviceWrapper = null;
+if (target === 'win') {
+  step('Windows service');
+  const csc = join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+  if (!existsSync(csc)) throw new Error(`The C# compiler of Windows was not found: ${csc} (.NET Framework 4 is part of Windows 10 and 11)`);
+  serviceWrapper = join(stage, 'service');
+  mkdirSync(serviceWrapper);
+  const exe = join(serviceWrapper, 'NxGenService.exe');
+  try {
+    run(csc, ['/nologo', '/optimize+', '/target:exe', '/platform:anycpu', `/out:${exe}`, '/reference:System.ServiceProcess.dll', join(desktop, 'service-wrapper', 'NxGenService.cs')], desktop);
+  } catch {
+    throw new Error('Compiling service-wrapper/NxGenService.cs failed; the compiler messages are above.');
+  }
+  if (!existsSync(exe)) throw new Error(`Not found after compiling: ${exe}`);
+}
+
 const electronVersion = JSON.parse(readFileSync(join(repo, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
 writeFileSync(join(appDir, 'package.json'), JSON.stringify({ name: 'nxgen', productName: 'NxGen', version: '2.0.0', description: 'NxGen Compliance Platform', author: 'CRESCENT SCIENTIFIC PVT. LTD.', main: 'main.js' }, null, 2));
 
@@ -227,6 +263,8 @@ const copyResources = (resources) => {
   cpSync(join(stage, 'web'), join(resources, 'web'), { recursive: true });
   cpSync(join(server, 'config'), join(resources, 'config'), { recursive: true });
   cpSync(installerUi, join(resources, 'installer-ui'), { recursive: true });
+  cpSync(serviceHost, join(resources, 'service-host'), { recursive: true });
+  if (serviceWrapper) cpSync(serviceWrapper, join(resources, 'service'), { recursive: true });
   if (cameraHelper) cpSync(cameraHelper, join(resources, 'camera-helper'), { recursive: true });
   if (idsPeak) cpSync(idsPeak, join(resources, 'ids-peak'), { recursive: true });
   if (postgres) cpSync(postgres, join(resources, 'postgres'), { recursive: true, verbatimSymlinks: true });
@@ -243,7 +281,7 @@ const platformConfig =
         },
       }
     : {
-        win: { target: [{ target: 'portable', arch: ['x64'] }, { target: 'nsis', arch: ['x64'] }], icon: join(desktop, 'build', 'icon.png') },
+        win: { target: [{ target: 'portable', arch: ['x64'] }, ...(process.env.NXGEN_STANDARD_SETUP === '1' ? [{ target: 'nsis', arch: ['x64'] }] : [])], icon: join(desktop, 'build', 'icon.png') },
         // NxGen-Setup: unpacks to a temporary folder (showing the splash), starts NxGen there with administrator
         // rights, and NxGen opens as the Smart Installer (main.ts: PORTABLE_EXECUTABLE_FILE). No Windows setup pages.
         portable: {

@@ -159,6 +159,9 @@ describe('system scan', () => {
       'Back up the database and data',
       'Remove the earlier NxGen program',
       'Replace the NxGen program files',
+      'Register the NxGen Windows service',
+      'Close the record folders to Windows users',
+      'Record the installation locations',
       'Update the database schema',
       'Verify the licensing trust keys',
       'Verify the instrument gateway and camera helper',
@@ -166,6 +169,12 @@ describe('system scan', () => {
       'Start NxGen and verify the installation',
       'Generate the installation evidence',
     ]);
+
+    // An installed NxGen runs as a Windows service: its own ports are busy, and the upgrade stops it first.
+    const own = (owner: string) => fakeHost({ existingNxGen: async () => existing, port: async (port) => ({ free: false, owner: port === 47811 ? 'postgres.exe' : owner }) });
+    expect(byId(await runScan(own('NxGen.exe'), c, await okLocations(host, c)), 'PORTS')).toMatchObject({ status: 'PASS', value: 'In use by the installed NxGen' });
+    // Another program on NxGen's port still blocks.
+    expect(byId(await runScan(own('python.exe'), c, await okLocations(host, c)), 'PORTS')).toMatchObject({ status: 'FAIL' });
   });
 
   it('turns a probe that throws into a failed check instead of stopping the scan', async () => {
@@ -197,8 +206,9 @@ describe('installation plan', () => {
     expect(plan.steps.map((s) => s.label)).toEqual([
       'Install the IDS camera software (IDS peak)',
       'Copy the NxGen application',
+      'Register the NxGen Windows service',
       'Create the controlled-data and backup folders',
-      'Apply folder permissions',
+      'Close the record folders to Windows users',
       'Record the installation locations',
       'Create the NxGen database engine',
       'Create the NxGen database and apply the schema',
@@ -209,7 +219,7 @@ describe('installation plan', () => {
       'Start NxGen and verify the installation',
       'Generate the installation evidence',
     ]);
-    expect(plan.steps[6].detail).toBe('11 migrations');
+    expect(plan.steps[7].detail).toBe('11 migrations');
     expect(plan.steps.map((s) => s.number)).toEqual(plan.steps.map((_, i) => i + 1));
     expect(plan.willNot).toContain('Delete existing customer files, records or backups');
   });

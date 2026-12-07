@@ -50,6 +50,8 @@ export interface SerialAdapter {
 export interface ComponentInfo {
   installed: boolean | null;
   version: string | null;
+  /** The name Windows lists it under, when that says more than the component's own name. */
+  name?: string | null;
 }
 
 export type DriveType = 'FIXED' | 'REMOVABLE' | 'NETWORK' | 'UNKNOWN';

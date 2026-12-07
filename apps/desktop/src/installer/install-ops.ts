@@ -6,7 +6,7 @@
  *
  * Never removes the controlled-data folder or anything in it.
  */
-import { ChildProcess, execFile } from 'child_process';
+import { ChildProcess, execFile, spawn } from 'child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { cp } from 'fs/promises';
 import * as os from 'os';
@@ -15,12 +15,13 @@ import { promisify } from 'util';
 import type { TrustedKey } from '@crescent/licensing';
 import { LocalDatabase } from '@crescent/local-postgres';
 import { checkLicense } from '../license-check';
-import { ACTIVATION_KEY_FILE, INSTALL_RECORD_FILE, InstallRecord, readServiceSettings, runSmartInstaller, SERVICE_ENV_FILE, ServiceOptions, startService } from '../service';
+import { ACTIVATION_KEY_FILE, INSTALL_RECORD_FILE, InstallRecord, readServiceSettings, readServiceState, SERVICE_ENV_FILE, serviceLogDirectory, ServicePhase, serviceStatePath } from '../service';
 import { SERVICE_PORT } from './checks';
 import type { InstallOps } from './engine';
 import { fileMismatches, MANIFEST_FILE, parseManifest, withoutAsar } from './manifest';
 import { PRODUCT_VERSION, PUBLISHER } from './product';
 import type { ExistingInstallation, InstallationVerificationReport, Locations, VerificationGroup, VerificationItem } from './types';
+import { aclCommands, applyAcl, broadAccess, deleteService, folderSddl, hostScriptPath, protectedFolders, queryService, readableFileCommand, registerService, SERVICE_ACCOUNT, SERVICE_NAME, startWindowsService, stopWindowsService, wrapperPath } from './windows-service';
 
 const run = promisify(execFile);
 
@@ -29,7 +30,6 @@ export const UNINSTALL_KEY = 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion
 export const UNINSTALL_FLAG = '--uninstall';
 /** Not copied to the computer: the IDS setup is run from the package and only needed once. */
 const NOT_INSTALLED = (rel: string) => rel === 'resources/ids-peak' || rel.startsWith('resources/ids-peak/');
-const USERS_GROUP = '*S-1-5-32-545';
 
 export interface InstallationOptions {
   /** The unpacked package: NxGen.exe, resources\, manifest.json. */
@@ -43,8 +43,6 @@ export interface InstallationOptions {
   buildNumber: string;
   localBuild: boolean;
   licensePortalUrl?: string;
-  /** Where the service writes its log (the installing user's app folder). */
-  userDataPath: string;
   trustedKeys: TrustedKey[];
   /** Creates a .lnk (Electron's shell.writeShortcutLink); absent off Windows. */
   writeShortcut?: (file: string, target: string, description: string) => boolean;
@@ -68,8 +66,10 @@ export class Installation implements InstallOps {
   private recordBefore: string | null | undefined;
   private database: LocalDatabase | null = null;
   private databaseUrl: string | undefined;
-  private service: ChildProcess | null = null;
-  private serviceLog: string | null = null;
+  /** Off Windows (development): the service host run directly, in place of the Windows service. */
+  private host: ChildProcess | null = null;
+  private hostExit: number | null | undefined;
+  private serviceExisted = false;
   private files = 0;
 
   constructor(readonly o: InstallationOptions) {
@@ -109,16 +109,9 @@ export class Installation implements InstallOps {
       }
   }
 
-  private serviceOptions(): ServiceOptions {
-    return {
-      resourcesPath: this.resources,
-      userDataPath: this.o.userDataPath,
-      port: SERVICE_PORT,
-      localBuild: this.o.localBuild,
-      machineDir: this.dataDir,
-      databaseUrl: this.databaseUrl,
-      licensePortalUrl: this.o.licensePortalUrl,
-    };
+  /** Where the NxGen service and its host write their logs. */
+  get serviceLog(): string {
+    return path.join(serviceLogDirectory(this.dataDir), 'service.log');
   }
   private settings(): Record<string, string> {
     return readServiceSettings([path.join(this.dataDir, SERVICE_ENV_FILE)]);
@@ -128,8 +121,16 @@ export class Installation implements InstallOps {
 
   async backupData(): Promise<string> {
     const target = path.join(this.o.locations.backup, `pre-upgrade-${this.o.installationId}`);
-    if (existsSync(path.join(this.dataDir, 'database', 'pgdata', 'postmaster.pid')) && (await this.oldDatabaseRunning()))
-      throw new Error('The NxGen database is still running. Close NxGen on this computer (every Windows user), then run the setup again.');
+    // An installation that runs as a Windows service is stopped here; it is started again by the new program.
+    if (this.win && (await queryService()).exists) {
+      this.log('  stopping the NxGen Windows service');
+      if (!(await stopWindowsService())) throw new Error('The NxGen Windows service did not stop. Restart Windows, then run the setup again.');
+    }
+    if (existsSync(path.join(this.dataDir, 'database', 'pgdata', 'postmaster.pid')) && (await this.oldDatabase()?.isRunning())) {
+      // Left running by a service that was cut short: stopped the ordinary way (open work is rolled back).
+      await this.oldDatabase()?.stop(true);
+      if (await this.oldDatabase()?.isRunning()) throw new Error('The NxGen database is still running. Close NxGen on this computer (every Windows user), then run the setup again.');
+    }
     let bytes = 0;
     let files = 0;
     for (const part of ['database', 'data']) {
@@ -153,11 +154,11 @@ export class Installation implements InstallOps {
     return `${files} files, ${Math.round(bytes / 1024 ** 2)} MB → ${target}`;
   }
 
-  /** Whether a database server is using the data folder (asked with the package's own pg_ctl). */
-  private async oldDatabaseRunning(): Promise<boolean> {
+  /** The database in the data folder, driven with the package's own pg_ctl (the earlier program may be gone). */
+  private oldDatabase(): LocalDatabase | null {
     const bin = path.join(this.o.packageDir, 'resources', 'postgres');
-    if (!LocalDatabase.available(bin, this.platform)) return false;
-    return new LocalDatabase({ binariesDir: bin, dir: path.join(this.dataDir, 'database'), platform: this.platform }).isRunning();
+    if (!LocalDatabase.available(bin, this.platform)) return null;
+    return new LocalDatabase({ binariesDir: bin, dir: path.join(this.dataDir, 'database'), platform: this.platform });
   }
 
   /**
@@ -216,11 +217,22 @@ export class Installation implements InstallOps {
     const from = this.o.packageDir;
     let bytes = 0;
     this.files = 0;
+    const skipped: string[] = [];
     await withoutAsar(async () => {
+      // Only what the release manifest lists is installed: a file the build tools left in the package after
+      // the manifest was made has no checksum to be verified against, and stays out.
+      const manifest = existsSync(path.join(from, MANIFEST_FILE)) ? parseManifest(readFileSync(path.join(from, MANIFEST_FILE), 'utf8')) : null;
+      const listed = manifest ? new Set(manifest.files.map((f) => f.path.toLowerCase())) : null;
       await cp(from, to, {
         recursive: true,
         force: true,
-        filter: (src) => !NOT_INSTALLED(path.relative(from, src).split(path.sep).join('/')),
+        filter: (src) => {
+          const rel = path.relative(from, src).split(path.sep).join('/');
+          if (NOT_INSTALLED(rel)) return false;
+          if (!listed || !rel || rel === MANIFEST_FILE || statSync(src).isDirectory() || listed.has(rel.toLowerCase())) return true;
+          skipped.push(rel);
+          return false;
+        },
       });
       const walk = (d: string) => {
         for (const name of readdirSync(d)) {
@@ -236,7 +248,8 @@ export class Installation implements InstallOps {
       walk(to);
     });
     if (!existsSync(path.join(this.resources, 'server', 'dist', 'main.js'))) throw new Error(`The NxGen service was not copied to ${this.resources}`);
-    return `${this.files} files, ${Math.round(bytes / 1024 ** 2)} MB → ${to}`;
+    if (skipped.length) this.log(`  not installed (not in the release manifest): ${skipped.join(', ')}`);
+    return `${this.files} files, ${Math.round(bytes / 1024 ** 2)} MB → ${to}${skipped.length ? `; ${skipped.length} unlisted file(s) left out` : ''}`;
   }
 
   async removeProgram(): Promise<void> {
@@ -247,17 +260,36 @@ export class Installation implements InstallOps {
 
   async createFolders(): Promise<string> {
     const { data, backup } = this.o.locations;
-    for (const dir of [data, path.join(data, 'data'), path.join(data, 'database'), backup]) mkdirSync(dir, { recursive: true });
+    for (const dir of [data, path.join(data, 'data'), path.join(data, 'database'), serviceLogDirectory(data), path.join(this.o.programDataDir, 'logs'), backup]) mkdirSync(dir, { recursive: true });
     if (!this.win) return `${data}; ${backup}`;
-    // As the standard setup did: every Windows user of the lab PC works in the one NxGen data folder.
-    // (Locking this down needs NxGen to run as a Windows service; it is stated in the Security Baseline.)
-    for (const dir of [data, backup]) await run('icacls', [dir, '/grant', `${USERS_GROUP}:(OI)(CI)M`], { windowsHide: true });
-    return `${data}; ${backup} — Users group: modify`;
+    // The records belong to the NxGen service account, SYSTEM and Administrators. A signed-in Windows user
+    // reaches them through NxGen only; what an earlier setup granted to the Users group is taken away.
+    await applyAcl(aclCommands(this.aclTargets()), (line) => this.log(line));
+    return `${protectedFolders(this.aclTargets()).join('; ')} — ${SERVICE_ACCOUNT}, SYSTEM and Administrators only`;
+  }
+
+  private aclTargets() {
+    return { programDataDir: this.o.programDataDir, data: this.o.locations.data, backup: this.o.locations.backup };
+  }
+
+  /** The Windows service that runs the database and the NxGen service, registered stopped. */
+  async registerService(): Promise<string> {
+    if (!this.win) return 'Skipped (Windows only): the service host is run directly';
+    const wrapper = wrapperPath(this.resources);
+    if (!existsSync(wrapper) || !existsSync(hostScriptPath(this.resources))) throw new Error(`The NxGen Windows service is not in the package (${wrapper})`);
+    this.serviceExisted = (await queryService()).exists;
+    for (const note of await registerService(wrapper)) this.log(`  ${note}`);
+    return `Service "${SERVICE_NAME}", account ${SERVICE_ACCOUNT}, starts with Windows`;
+  }
+
+  async unregisterService(): Promise<void> {
+    if (!this.win || this.serviceExisted) return;
+    await deleteService();
   }
 
   private record(): InstallRecord {
     const { application, data, backup } = this.o.locations;
-    return { format: 'NXINSTALL-1', installationId: this.o.installationId, version: PRODUCT_VERSION, buildNumber: this.o.buildNumber, installedAt: new Date().toISOString(), installedBy: 'SMART_INSTALLER', application, data, backup };
+    return { format: 'NXINSTALL-1', installationId: this.o.installationId, version: PRODUCT_VERSION, buildNumber: this.o.buildNumber, installedAt: new Date().toISOString(), installedBy: 'SMART_INSTALLER', application, data, backup, ...(this.win ? { service: SERVICE_NAME } : {}) };
   }
 
   async writeInstallRecord(): Promise<string> {
@@ -269,6 +301,8 @@ export class Installation implements InstallOps {
     // A copy travels with the data folder when that is somewhere else.
     const beside = path.join(this.dataDir, INSTALL_RECORD_FILE);
     if (path.resolve(beside) !== path.resolve(fixed)) writeFileSync(beside, text);
+    // NxGen, opened by a signed-in user, reads from it where the installation is and how it runs.
+    if (this.win) await applyAcl([readableFileCommand(fixed)], (line) => this.log(line));
     return fixed;
   }
 
@@ -284,40 +318,77 @@ export class Installation implements InstallOps {
     return this.database;
   }
 
+  /**
+   * Starts NxGen the way it will run from now on: the Windows service (off Windows, in development, the same
+   * service host as a child process). The service creates the database cluster when there is none — as its
+   * own account, which is the one that owns the records — starts it, checks the installation and starts the
+   * NxGen service. This step and the next three follow it through <data>\logs\service-state.json.
+   */
   async createDatabase(): Promise<string> {
     if (!LocalDatabase.available(path.join(this.resources, 'postgres'), this.platform)) throw new Error(`The built-in database is not in the package (${path.join(this.resources, 'postgres')})`);
-    const created = await this.db().ensureCreated();
-    return created ? 'PostgreSQL 16 cluster created; random password; 127.0.0.1:47811 only' : 'Existing NxGen database kept (records are never deleted)';
+    const existed = existsSync(path.join(this.db().dataDir, 'PG_VERSION'));
+    rmSync(serviceStatePath(this.dataDir), { force: true });
+    if (this.win) await startWindowsService();
+    else this.startHost();
+    const credentials = path.join(this.dataDir, 'database', 'credentials.json');
+    await this.waitForPhase(['PLATFORM', 'SERVICE', 'RUNNING'], 180_000, 'The database was not created', () => existsSync(credentials) && existsSync(path.join(this.db().dataDir, 'PG_VERSION')));
+    return existed ? 'Existing NxGen database kept (records are never deleted)' : 'PostgreSQL 16 cluster created; random password; 127.0.0.1:47811 only';
   }
 
   async startDatabase(): Promise<string> {
-    this.databaseUrl = await this.db().start();
-    return 'Running on 127.0.0.1:47811';
+    await this.waitForPhase(['PLATFORM', 'SERVICE', 'RUNNING'], 150_000, 'The database did not start');
+    this.databaseUrl = this.db().connectionUrl();
+    return this.win ? `Running on 127.0.0.1:47811 inside the Windows service "${SERVICE_NAME}"` : 'Running on 127.0.0.1:47811';
+  }
+
+  private startHost(): void {
+    const child = spawn(this.exe, [hostScriptPath(this.resources)], {
+      cwd: this.resources,
+      env: { ...this.env, ELECTRON_RUN_AS_NODE: '1', NXGEN_HOST_STOP: 'stdin', NXGEN_MACHINE_DIR: this.dataDir, NXGEN_RESOURCES: this.resources },
+      stdio: ['pipe', 'ignore', 'ignore'],
+      windowsHide: true,
+    });
+    this.host = child;
+    this.hostExit = undefined;
+    child.on('error', () => (this.hostExit = null));
+    child.on('exit', (code) => {
+      this.hostExit = code;
+      this.host = null;
+    });
+  }
+
+  /** Waits until the service host reports one of the phases; its own failure message becomes the error. */
+  private async waitForPhase(phases: ServicePhase[], timeoutMs: number, what: string, alsoDone?: () => boolean): Promise<void> {
+    const where = `see ${path.join(serviceLogDirectory(this.dataDir), 'service-host.log')}`;
+    const deadline = Date.now() + timeoutMs;
+    for (let n = 0; ; n++) {
+      const state = readServiceState(this.dataDir);
+      if (state?.phase === 'FAILED') throw new Error(state.error || `${what}; ${where}`);
+      if ((state && phases.includes(state.phase)) || alsoDone?.()) return;
+      if (!this.win && this.hostExit !== undefined) throw new Error(`${what}: the service host ended (exit ${this.hostExit}); ${where}`);
+      // Windows restarts a service that ended; one that stays stopped never got as far as its own log.
+      if (this.win && n % 6 === 5 && !state && (await queryService()).state === 'STOPPED')
+        throw new Error(`${what}: the Windows service "${SERVICE_NAME}" stopped at once; see ${path.join(this.o.programDataDir, 'logs', 'service-wrapper.log')} and the Windows event log`);
+      if (Date.now() > deadline) throw new Error(`${what} within ${Math.round(timeoutMs / 1000)} seconds; ${where}`);
+      await new Promise((r) => setTimeout(r, 500));
+    }
   }
 
   async initializePlatform(): Promise<string> {
-    const r = await runSmartInstaller(this.serviceOptions(), this.settings(), this.exe);
-    for (const line of r.output.trim().split(/\r?\n/)) if (line) this.log(`  ${line}`);
-    if (!r.ok) throw new Error(r.output.trim().split(/\r?\n/).filter((l) => /FAIL|rror/.test(l)).join('; ') || 'The installation could not be recorded');
+    await this.waitForPhase(['SERVICE', 'RUNNING'], 120_000, 'The installation could not be recorded');
     const report = this.installationReport();
     return report?.platformInstanceId ? `Platform Instance ${report.platformInstanceId}` : 'Recorded';
   }
 
   async startService(): Promise<string> {
-    const started = startService(this.serviceOptions(), this.settings(), this.exe);
-    this.service = started.child;
-    this.serviceLog = started.logFile;
-    let exited: number | null | undefined;
-    started.child.on('exit', (code) => {
-      exited = code;
-      this.service = null;
-    });
+    await this.waitForPhase(['RUNNING'], 60_000, 'The NxGen service did not start');
     const deadline = Date.now() + 180_000;
     for (;;) {
       const status = await checkLicense(`http://127.0.0.1:${SERVICE_PORT}`, this.o.trustedKeys);
       if (status.kind !== 'SERVICE_UNAVAILABLE') return `Schema applied; service answering on 127.0.0.1:${SERVICE_PORT} (licence: ${status.kind === 'VERIFIED' ? 'active' : status.kind === 'NOT_ACTIVE' ? 'not activated yet' : 'rejected'})`;
-      if (exited !== undefined) throw new Error(`The NxGen service stopped while starting (exit ${exited}); see ${started.logFile}`);
-      if (Date.now() > deadline) throw new Error(`The NxGen service did not answer within 3 minutes; see ${started.logFile}`);
+      const state = readServiceState(this.dataDir);
+      if (state?.phase === 'FAILED') throw new Error(state.error || `The NxGen service stopped while starting; see ${this.serviceLog}`);
+      if (Date.now() > deadline) throw new Error(`The NxGen service did not answer within 3 minutes; see ${this.serviceLog}`);
       await new Promise((r) => setTimeout(r, 1500));
     }
   }
@@ -357,20 +428,34 @@ export class Installation implements InstallOps {
     await run('reg', ['delete', UNINSTALL_KEY, '/f', '/reg:64'], { windowsHide: true }).catch(() => undefined);
   }
 
+  /** Rollback: stops what this run started. */
   async stopAll(): Promise<void> {
-    const service = this.service;
-    if (service) {
-      this.service = null;
-      await new Promise<void>((resolve) => {
-        const t = setTimeout(resolve, 10_000);
-        service.once('exit', () => {
-          clearTimeout(t);
-          resolve();
-        });
-        service.kill();
-      });
+    if (this.win) {
+      if ((await queryService()).exists) await stopWindowsService();
+      return;
     }
-    await this.database?.stop();
+    await this.close();
+  }
+
+  /**
+   * The installer is closing. On Windows the service it started is NxGen from now on and stays running; the
+   * development stand-in (the service host as a child process) is stopped.
+   */
+  async close(): Promise<void> {
+    const host = this.host;
+    if (!host) return;
+    this.host = null;
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(() => {
+        host.kill();
+        resolve();
+      }, 90_000);
+      host.once('exit', () => {
+        clearTimeout(t);
+        resolve();
+      });
+      host.stdin?.end();
+    });
   }
 
   saveActivationKey(key: string): string | null {
@@ -393,109 +478,147 @@ export class Installation implements InstallOps {
   }
 
   async verify(): Promise<InstallationVerificationReport> {
-    const item = async (label: string, fn: () => Promise<string | VerificationItem | void> | string | VerificationItem | void): Promise<VerificationItem> => {
+    /**
+     * One verification: how it was checked, what was expected, and what was found. `fn` returns what was
+     * found (or a whole item); when it throws, the message is both the finding and the reason for the failure.
+     */
+    const item = async (label: string, method: string, expected: string, fn: () => Promise<string | VerificationItem | void> | string | VerificationItem | void): Promise<VerificationItem> => {
       try {
         const r = await fn();
-        if (r && typeof r === 'object') return r;
-        return { label, status: 'PASS', ...(r ? { detail: r } : {}) };
+        if (r && typeof r === 'object') return { method, expected, ...r };
+        return { label, status: 'PASS', method, expected, actual: r || expected, ...(r ? { detail: r } : {}) };
       } catch (err) {
-        return { label, status: 'FAIL', detail: err instanceof Error ? err.message : String(err) };
+        const message = err instanceof Error ? err.message : String(err);
+        return { label, status: 'FAIL', method, expected, actual: message, detail: message };
       }
     };
-    const must = (file: string) => {
+    const present = (file: string) => {
       if (!existsSync(file)) throw new Error(`Missing: ${file}`);
+      return `${file} (${statSync(file).size} bytes)`;
     };
+    const app = this.o.locations.application;
 
-    const files: VerificationItem[] = [
-      await item('Program files match the package manifest', () =>
-        withoutAsar(() => {
-          const manifest = parseManifest(readFileSync(path.join(this.o.locations.application, MANIFEST_FILE), 'utf8'));
+    const files: VerificationItem[] = await withoutAsar(async () => {
+      const manifest = existsSync(path.join(app, MANIFEST_FILE)) ? parseManifest(readFileSync(path.join(app, MANIFEST_FILE), 'utf8')) : null;
+      const listed = manifest?.files.filter((f) => !NOT_INSTALLED(f.path)) ?? [];
+      return [
+        await item('Program files match the package manifest', `SHA-256 of every file in ${app} compared with manifest.json`, `${listed.length} files identical`, () => {
           if (!manifest) throw new Error('manifest.json is missing from the installed program');
-          const bad = fileMismatches(manifest.files, this.o.locations.application, NOT_INSTALLED);
+          const bad = fileMismatches(manifest.files, app, NOT_INSTALLED);
           if (bad.length) throw new Error(`${bad.length} files differ: ${bad.slice(0, 4).join(', ')}${bad.length > 4 ? ', …' : ''}`);
-          return `${manifest.files.filter((f) => !NOT_INSTALLED(f.path)).length} files, SHA-256`;
+          return `${listed.length} files identical (SHA-256)`;
         }),
-      ),
-      await item('NxGen service', () => must(path.join(this.resources, 'server', 'dist', 'main.js'))),
-      await item('NxGen screens', () => must(path.join(this.resources, 'web', 'index.html'))),
-      await item('Database engine', () => must(path.join(this.resources, 'postgres', 'bin', this.win ? 'postgres.exe' : 'postgres'))),
-      await item('Camera helper', (): VerificationItem | void => {
-        const dir = path.join(this.resources, 'camera-helper');
-        if (!existsSync(dir)) return { label: 'Camera helper', status: 'INFO', detail: 'Not part of this package' };
+        await item('No program file outside the manifest', `Every file in ${app} looked up in manifest.json`, 'None', () => {
+          if (!manifest) throw new Error('manifest.json is missing from the installed program');
+          const known = new Set(listed.map((f) => f.path.toLowerCase()));
+          const extra: string[] = [];
+          const walk = (d: string) => {
+            for (const name of readdirSync(d)) {
+              const full = path.join(d, name);
+              if (statSync(full).isDirectory()) walk(full);
+              else {
+                const rel = path.relative(app, full).split(path.sep).join('/');
+                if (rel !== MANIFEST_FILE && !known.has(rel.toLowerCase())) extra.push(rel);
+              }
+            }
+          };
+          walk(app);
+          if (extra.length) throw new Error(`${extra.length} unlisted: ${extra.slice(0, 4).join(', ')}${extra.length > 4 ? ', …' : ''}`);
+          return 'None';
+        }),
+        await item('NxGen service', 'File present', 'resources/server/dist/main.js', () => present(path.join(this.resources, 'server', 'dist', 'main.js'))),
+        await item('NxGen screens', 'File present', 'resources/web/index.html', () => present(path.join(this.resources, 'web', 'index.html'))),
+        await item('Database engine', 'File present', 'resources/postgres/bin/postgres', () => present(path.join(this.resources, 'postgres', 'bin', this.win ? 'postgres.exe' : 'postgres'))),
+        await item('Camera helper', 'Folder present', 'resources/camera-helper', (): VerificationItem | string => {
+          const dir = path.join(this.resources, 'camera-helper');
+          if (!existsSync(dir)) return { label: 'Camera helper', status: 'INFO', actual: 'Not part of this package', detail: 'Not part of this package' };
+          return dir;
+        }),
+      ];
+    });
+
+    const database: VerificationItem[] = [
+      await item('Database service', 'pg_ctl status on the data folder', 'Server running', async () => {
+        if (!(await this.db().isRunning())) throw new Error(`Not running; see ${this.db().logFile}`);
+        return 'Running';
       }),
     ];
-
-    const database: VerificationItem[] = [await item('Database service', async () => {
-      if (!(await this.db().isRunning())) throw new Error(`Not running; see ${this.db().logFile}`);
-      return 'Running';
-    })];
     try {
       // The PostgreSQL client of the installed service: the same one NxGen itself connects with.
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { Client } = require(require.resolve('pg', { paths: [path.join(this.resources, 'server')] })) as { Client: new (c: { connectionString: string; connectionTimeoutMillis: number }) => { connect(): Promise<void>; query(sql: string): Promise<{ rows: Record<string, unknown>[] }>; end(): Promise<void> } };
-      const client = new Client({ connectionString: this.databaseUrl ?? '', connectionTimeoutMillis: 15_000 });
+      const client = new Client({ connectionString: this.databaseUrl ?? this.db().connectionUrl(), connectionTimeoutMillis: 15_000 });
       await client.connect();
       try {
         const v = await client.query("SELECT current_setting('server_version') AS v");
-        database.push({ label: 'Database connection', status: 'PASS', detail: `PostgreSQL ${String(v.rows[0].v)}` });
+        database.push({ label: 'Database connection', status: 'PASS', method: 'Signed in to 127.0.0.1:47811 with the stored credentials; SELECT server_version', expected: 'PostgreSQL 16', actual: `PostgreSQL ${String(v.rows[0].v)}`, detail: `PostgreSQL ${String(v.rows[0].v)}` });
+        const expectedMigrations = readdirSync(path.join(this.resources, 'server', 'dist', 'database', 'migrations')).filter((f) => f.endsWith('.sql')).length;
         database.push(
-          await item('Schema version', async () => {
+          await item('Schema version', 'Rows of schema_migrations counted against the migration files of the package', `${expectedMigrations} migrations applied`, async () => {
             const where = await client.query("SELECT table_schema AS s FROM information_schema.tables WHERE table_name = 'schema_migrations' LIMIT 1");
             if (!where.rows.length) throw new Error('The schema has not been applied');
             const schema = String(where.rows[0].s).replace(/[^a-z0-9_]/gi, '');
             const applied = await client.query(`SELECT count(*)::int AS n, max(version) AS latest FROM ${schema}.schema_migrations`);
-            const expected = readdirSync(path.join(this.resources, 'server', 'dist', 'database', 'migrations')).filter((f) => f.endsWith('.sql')).length;
             const n = Number(applied.rows[0].n);
-            if (n < expected) throw new Error(`${n} of ${expected} migrations applied`);
-            return `${n} migrations applied (latest ${String(applied.rows[0].latest)})`;
+            if (n < expectedMigrations) throw new Error(`${n} of ${expectedMigrations} migrations applied`);
+            const tables = await client.query(`SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = '${schema}' AND table_type = 'BASE TABLE'`);
+            return `${n} migrations applied (latest ${String(applied.rows[0].latest)}); ${Number(tables.rows[0].n)} tables in schema ${schema}`;
           }),
-          await item('Read / write test', async () => {
+          await item('Read / write test', 'Temporary table created, one value written, read back, table dropped', 'Value read back: 42', async () => {
             await client.query('CREATE TEMP TABLE nx_install_probe (v integer)');
             await client.query('INSERT INTO nx_install_probe VALUES (42)');
             const r = await client.query('SELECT v FROM nx_install_probe');
             await client.query('DROP TABLE nx_install_probe');
-            if (Number(r.rows[0]?.v) !== 42) throw new Error('The value read back differs from the value written');
-            return 'Temporary table written and read back';
+            if (Number(r.rows[0]?.v) !== 42) throw new Error(`The value read back (${String(r.rows[0]?.v)}) differs from the value written (42)`);
+            return 'Value read back: 42';
           }),
         );
       } finally {
         await client.end();
       }
     } catch (err) {
-      database.push({ label: 'Database connection', status: 'FAIL', detail: err instanceof Error ? err.message : String(err) });
+      const message = err instanceof Error ? err.message : String(err);
+      database.push({ label: 'Database connection', status: 'FAIL', method: 'Signed in to 127.0.0.1:47811 with the stored credentials', expected: 'Connected', actual: message, detail: message });
     }
 
+    const writable = (dir: string) => {
+      const probe = path.join(dir, `.nx-verify-${process.pid}`);
+      writeFileSync(probe, 'ok');
+      rmSync(probe);
+      return `Written and removed in ${dir}`;
+    };
     const security: VerificationItem[] = [
-      await item('Database listens on this computer only', () => {
+      await item('Database listens on this computer only', 'listen_addresses and port read from postgresql.conf; authentication from pg_hba.conf', "listen_addresses = '127.0.0.1'; scram-sha-256", () => {
         const conf = readFileSync(path.join(this.db().dataDir, 'postgresql.conf'), 'utf8');
         if (!/^listen_addresses = '127\.0\.0\.1'/m.test(conf)) throw new Error('postgresql.conf does not restrict listen_addresses to 127.0.0.1');
-        return '127.0.0.1:47811, password (scram-sha-256)';
+        const hba = readFileSync(path.join(this.db().dataDir, 'pg_hba.conf'), 'utf8').split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#'));
+        const weak = hba.filter((l) => /\b(trust|password|md5)\s*$/.test(l));
+        if (weak.length) throw new Error(`pg_hba.conf allows a weaker sign-in: ${weak[0].trim()}`);
+        return "listen_addresses = '127.0.0.1', port 47811; every pg_hba.conf rule uses scram-sha-256";
       }),
-      await item('Database credentials', () => must(path.join(this.dataDir, 'database', 'credentials.json'))),
-      await item('Data folder writable', () => {
-        const probe = path.join(this.dataDir, `.nx-verify-${process.pid}`);
-        writeFileSync(probe, 'ok');
-        rmSync(probe);
-        return this.dataDir;
+      await item('Database credentials', 'File present', 'database/credentials.json', () => present(path.join(this.dataDir, 'database', 'credentials.json'))),
+      await item('Data folder writable', 'A file written and removed by the installer', 'Writable', () => writable(this.dataDir)),
+      await item('Backup folder writable', 'A file written and removed by the installer', 'Writable', () => writable(this.o.locations.backup)),
+      ...(await this.verifyPermissions(item)),
+      await item('Licence trust keys', 'Public keys in resources/config counted; each key id recomputed from its key', this.o.localBuild ? 'Development keys (a build made on site)' : 'Production keys only', (): VerificationItem | string => {
+        const n = this.o.trustedKeys.length;
+        if (this.o.localBuild)
+          return { label: 'Licence trust keys', status: 'WARNING', actual: `${n} development key(s)`, detail: `This build was made on site and trusts ${n} development licence key(s). A release from Crescent Scientific trusts its production key only; do not use this build for a regulated installation.` };
+        if (!n) throw new Error('This release carries no production licence key: no licence can be activated');
+        return `${n} production key(s)`;
       }),
-      await item('Backup folder writable', () => {
-        const probe = path.join(this.o.locations.backup, `.nx-verify-${process.pid}`);
-        writeFileSync(probe, 'ok');
-        rmSync(probe);
-        return this.o.locations.backup;
-      }),
-      { label: 'Folder permissions', status: 'WARNING', detail: 'Every Windows user of this computer can modify the NxGen data folder (as with the standard setup). Restricting it needs NxGen to run as a Windows service; restrict Windows sign-in to laboratory staff until then.' },
     ];
 
     const report = this.installationReport();
     const services: VerificationItem[] = [
-      await item('NxGen service answering', async () => {
+      ...(await this.verifyWindowsService(item)),
+      await item('NxGen service answering', `HTTP request to 127.0.0.1:${SERVICE_PORT}; the licence certificate re-verified by the installer`, 'An answer', async () => {
         const status = await checkLicense(`http://127.0.0.1:${SERVICE_PORT}`, this.o.trustedKeys);
-        if (status.kind === 'SERVICE_UNAVAILABLE') throw new Error(`No answer on 127.0.0.1:${SERVICE_PORT}; see ${this.serviceLog ?? 'the service log'}`);
+        if (status.kind === 'SERVICE_UNAVAILABLE') throw new Error(`No answer on 127.0.0.1:${SERVICE_PORT}; see ${this.serviceLog}`);
         return `Licensing service: ${status.kind === 'VERIFIED' ? 'active' : status.kind === 'NOT_ACTIVE' ? 'waiting for activation' : `rejected (${status.errorCode})`}`;
       }),
-      ...(report?.checks ?? []).map((c): VerificationItem => ({ label: c.label, status: c.status, ...(c.detail ? { detail: c.detail } : {}) })),
-      ...(report ? [] : [{ label: 'Installation record', status: 'FAIL' as const, detail: 'installation-report.json was not written' }]),
+      ...(report?.checks ?? []).map((c): VerificationItem => ({ label: c.label, status: c.status, method: "The NxGen service's own installation check (installation-report.json)", expected: 'PASS', actual: c.detail || c.status, ...(c.detail ? { detail: c.detail } : {}) })),
+      ...(report ? [] : [{ label: 'Installation record', status: 'FAIL' as const, method: 'installation-report.json read from the data folder', expected: 'Present', actual: 'Not written', detail: 'installation-report.json was not written' }]),
     ];
 
     const groups: VerificationGroup[] = [
@@ -510,4 +633,52 @@ export class Installation implements InstallOps {
     for (const i of all) if (i.status !== 'PASS') this.log(`  ${i.status} ${i.label}${i.detail ? `: ${i.detail}` : ''}`);
     return { verifiedAt: new Date().toISOString(), groups, result, platformInstanceId: report?.platformInstanceId ?? null };
   }
+
+  /** Who Windows lets into the record folders: read back after they were set, not assumed. */
+  private async verifyPermissions(item: VerifyItem): Promise<VerificationItem[]> {
+    if (!this.win) return [{ label: 'Folder permissions', status: 'INFO', actual: 'Checked on Windows only', detail: 'Checked on Windows only' }];
+    const out: VerificationItem[] = [];
+    const expected = `${SERVICE_ACCOUNT}, SYSTEM and Administrators only`;
+    const check = (label: string, dir: string, allowRead: boolean) =>
+      item(label, `Permissions of ${dir} read back from Windows (Get-Acl)`, allowRead ? `${expected}; Users may read` : expected, async () => {
+        const sddl = await folderSddl(dir);
+        if (!sddl) throw new Error(`The permissions of ${dir} could not be read`);
+        const broad = broadAccess(sddl).filter((b) => !(allowRead && /\(read/.test(b)));
+        if (broad.length) throw new Error(`Also open to: ${broad.join(', ')}`);
+        return `No access for ordinary Windows users${allowRead ? ' beyond reading' : ''} (${sddl.length > 300 ? `${sddl.slice(0, 300)}…` : sddl})`;
+      });
+    out.push(await check('Records closed to Windows users: database', path.join(this.dataDir, 'database'), false));
+    out.push(await check('Records closed to Windows users: data, keys and licences', path.join(this.dataDir, 'data'), false));
+    out.push(await check('Records closed to Windows users: backups', this.o.locations.backup, false));
+    out.push(await check('Log folder: read only for Windows users', serviceLogDirectory(this.dataDir), true));
+    return out;
+  }
+
+  private async verifyWindowsService(item: VerifyItem): Promise<VerificationItem[]> {
+    if (!this.win) return [];
+    const info = await queryService();
+    const wrapper = wrapperPath(this.resources);
+    return [
+      await item('NxGen Windows service', `sc query ${SERVICE_NAME}`, 'RUNNING', () => {
+        if (!info.exists) throw new Error('Not registered');
+        if (info.state !== 'RUNNING') throw new Error(`State: ${info.state}`);
+        return 'RUNNING';
+      }),
+      await item('Service account', `sc qc ${SERVICE_NAME}`, `${SERVICE_ACCOUNT} (its own account; not SYSTEM, not a user)`, () => {
+        if ((info.account ?? '').toLowerCase() !== SERVICE_ACCOUNT.toLowerCase()) throw new Error(`Runs as ${info.account ?? 'unknown'}`);
+        return info.account ?? '';
+      }),
+      await item('Service starts with Windows', `sc qc ${SERVICE_NAME}`, 'AUTO_START', () => {
+        if (!/^AUTO_START/.test(info.startType ?? '')) throw new Error(`Start type: ${info.startType}`);
+        return info.startType ?? '';
+      }),
+      await item('Service program', `sc qc ${SERVICE_NAME}`, `"${wrapper}"`, () => {
+        if ((info.binPath ?? '').replace(/"/g, '').toLowerCase() !== wrapper.toLowerCase()) throw new Error(`Runs ${info.binPath}`);
+        if (!/^".*"$/.test(info.binPath ?? '')) throw new Error(`The path is not quoted: ${info.binPath}`);
+        return info.binPath ?? '';
+      }),
+    ];
+  }
 }
+
+type VerifyItem = (label: string, method: string, expected: string, fn: () => Promise<string | VerificationItem | void> | string | VerificationItem | void) => Promise<VerificationItem>;

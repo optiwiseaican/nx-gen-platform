@@ -197,8 +197,37 @@ new-installation steps. After the old program is removed a failure cannot restor
 The build stores the setup uncompressed and prunes typings/source maps/readmes from the service's `node_modules`
 to shorten unpacking (first Windows run: about three minutes on battery).
 
-Not built: Repair, silent mode, PDF evidence, release-manifest signing, Windows services and locked-down
-permissions, Authenticode. Decision 2 taken (3 Dec 2026): the publisher is **CRESCENT SCIENTIFIC PVT. LTD.**; the installer does not mention AICAN
+**Windows service and closed record folders (7 Dec 2026, decision 3 taken: yes) — not yet run on Windows.**
+After the first complete Windows run (upgrade, `NXI-2026-198E40`, PASS_WITH_WARNING) an outside audit of the
+installation listed eleven defects; five of them (database credentials, storage key, licence / identity / time-state
+files, records and backups, installation evidence all modifiable by any Windows user) had one cause: NxGen ran as the
+signed-in user, so the Users group had Modify on the data folder. Now:
+
+- One Windows service `NxGen` (`service-wrapper/NxGenService.cs`, compiled by `package.mjs` with the C# compiler of
+  Windows; C# 5 only) under the virtual account `NT SERVICE\NxGen`, automatic start, restart on failure, a signed-in
+  user may start but not stop it. It runs `src/service-host.ts` (NxGen.exe as Node): database → installation check →
+  NxGen service, reporting in `<data>\logs\service-state.json`; closing its standard input stops both in order.
+  The cluster is created by the service, not by the elevated installer (initdb drops administrator rights and would
+  have no access to the closed folder).
+- `windows-service.ts`: `sc` and `icacls` arguments as pure functions. Each of ProgramData\NxGen, data and backup:
+  inheritance off; SYSTEM and Administrators Full, the service SID Modify; grants to Users / Everyone / Authenticated
+  Users removed recursively. Users: read on the top folder itself, `install.json` and the `logs` folders.
+- Engine order: program → Windows service (registered) → folders + permissions → install.json → database (service
+  started) → identity → service answering → shortcuts → uninstall entry. An upgrade stops an existing service first.
+- `main.ts`: when `install.json` names a service the window only waits for 127.0.0.1:47810 (asks Windows to start
+  the service once; shows what the service reported if it stays down). Installations without it (Mac test builds)
+  start the database and service themselves as before.
+- Verification reads the permissions back (Get-Acl → SDDL) and the service's account, start type and quoted path;
+  every item records method, expected and actual. A local build's development licence keys are a warning.
+- Also from the audit: Windows 11 named by build number (ProductName still says "Windows 10"); the IDS peak entry
+  chosen by name then highest version; only manifest-listed files are installed (the build tool adds
+  `resources\elevate.exe` after the manifest is written) and unlisted files are a verification failure; the port
+  check passes when the ports are held by the installed NxGen. The standard NSIS setup is no longer built by default.
+- To check on Windows: the service starts under the virtual account; the camera helper and the USB dongle work from
+  the service (session 0); licence fingerprint unchanged for an activated installation; NxGen opened by a
+  non-administrator.
+
+Not built: Repair, silent mode, PDF evidence, release-manifest signing, Authenticode. Decision 2 taken (3 Dec 2026): the publisher is **CRESCENT SCIENTIFIC PVT. LTD.**; the installer does not mention AICAN
 (the internal app id `com.aican.nxgen` is unchanged). Assumptions while the other decisions are open: no code signature (warning);
 IDS peak installed when the package carries it.
 

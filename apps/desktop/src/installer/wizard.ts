@@ -188,7 +188,6 @@ export function openSmartInstaller(options: { configDir: string; localBuild: boo
       buildNumber: BUILD_NUMBER,
       localBuild: options.localBuild,
       licensePortalUrl: process.env.NXGEN_BUILD_PORTAL_URL || undefined,
-      userDataPath: app.getPath('userData'),
       trustedKeys,
       writeShortcut: (file, target, description) => shell.writeShortcutLink(file, 'create', { target, cwd: path.dirname(target), description, appUserModelId: 'com.aican.nxgen' }),
     });
@@ -234,7 +233,8 @@ export function openSmartInstaller(options: { configDir: string; localBuild: boo
   });
   h('finish', async (startNxGen: boolean) => {
     const exe = installation?.exe;
-    await installation?.stopAll().catch(() => undefined);
+    // The Windows service the installation started is NxGen from now on: it keeps running.
+    await installation?.close().catch(() => undefined);
     installation = null;
     if (startNxGen && exe && lastProgress?.state === 'DONE') {
       // NxGen is one-instance: give the lock up first. Through Explorer it starts as the signed-in user, not elevated.
@@ -245,7 +245,7 @@ export function openSmartInstaller(options: { configDir: string; localBuild: boo
   });
   h('quit', async () => {
     if (installing) return;
-    await installation?.stopAll().catch(() => undefined);
+    await installation?.close().catch(() => undefined);
     installation = null;
     app.quit();
   });
@@ -255,7 +255,7 @@ export function openSmartInstaller(options: { configDir: string; localBuild: boo
   });
 
   win.on('closed', () => {
-    void installation?.stopAll().catch(() => undefined);
+    void installation?.close().catch(() => undefined);
     for (const name of ['getContext', 'verifyPackage', 'checkLocations', 'lockedLocations', 'browseFolder', 'scan', 'exportReadiness', 'plan', 'install', 'verifyInstallation', 'generateEvidence', 'exportEvidence', 'openInstallationReport', 'saveActivationKey', 'finish', 'quit']) ipcMain.removeHandler(`installer:${name}`);
   });
   // Smoke test (NXGEN_INSTALLER_SMOKE_SHOT=<png>): open at NXGEN_INSTALLER_SCREEN, screenshot, print the scan, quit.

@@ -1,6 +1,7 @@
 /**
  * Uninstalling a Smart Installer installation (Windows Settings → Apps → NxGen runs "NxGen.exe --uninstall").
- * Removes the program folder, the shortcuts and the Windows entry. The controlled-data folder — database,
+ * Stops and removes the NxGen Windows service, then removes the program folder, the shortcuts and the Windows
+ * entry. The controlled-data folder — database,
  * audit trail, licences, installation evidence — is never touched, and the dialog says so.
  *
  * A program cannot delete its own folder while it runs, so NxGen writes a small script, starts it with
@@ -13,6 +14,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { programDataDirectory, readInstallRecord } from '../service';
 import { shortcutFiles, UNINSTALL_KEY } from './install-ops';
+import { SERVICE_NAME } from './windows-service';
 
 export interface UninstallPlan {
   appDir: string;
@@ -46,6 +48,21 @@ export function uninstallScript(plan: UninstallPlan): string {
     'ping -n 2 127.0.0.1 >nul',
     'goto wait',
     ':go',
+    'rem The Windows service runs the database and the NxGen service: stop it (it closes both in order), wait, remove it.',
+    `sc query ${SERVICE_NAME} >nul 2>&1`,
+    'if errorlevel 1 goto nosvc',
+    `sc stop ${SERVICE_NAME} >nul 2>&1`,
+    'set NXWAIT=0',
+    ':svcwait',
+    `sc query ${SERVICE_NAME} | find "STOPPED" >nul`,
+    'if not errorlevel 1 goto svcstopped',
+    'set /a NXWAIT+=1',
+    'if %NXWAIT% GEQ 120 goto svcstopped',
+    'ping -n 2 127.0.0.1 >nul',
+    'goto svcwait',
+    ':svcstopped',
+    `sc delete ${SERVICE_NAME} >nul 2>&1`,
+    ':nosvc',
     `if exist "${pgCtl}" "${pgCtl}" stop -D "${pgData}" -m fast -w -t 60 >nul 2>&1`,
     ...plan.shortcuts.map((s) => `del /f /q "${s}" >nul 2>&1`),
     `reg delete "${UNINSTALL_KEY}" /f /reg:64 >nul 2>&1`,
@@ -74,7 +91,7 @@ export async function runUninstall(): Promise<void> {
     cancelId: 1,
     title: 'Uninstall NxGen',
     message: 'Remove NxGen from this computer?',
-    detail: `The program in ${appDir}, its shortcuts and its entry in Windows are removed.\n\nYour records are kept: ${dataDir} (database, audit trail, licences, installation evidence) is not touched. Installing NxGen again reuses it.`,
+    detail: `The NxGen Windows service is stopped and removed, with the program in ${appDir}, its shortcuts and its entry in Windows.\n\nYour records are kept: ${dataDir} (database, audit trail, licences, installation evidence) is not touched. Installing NxGen again reuses it.`,
   });
   if (choice !== 0) {
     app.quit();

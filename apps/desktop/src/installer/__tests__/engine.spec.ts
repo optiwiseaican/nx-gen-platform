@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -22,7 +23,7 @@ function fakeOps(fail: Partial<Record<keyof InstallOps, string>> = {}) {
     return name as string;
   };
   const ops = { logFile: null, log: () => undefined } as unknown as InstallOps;
-  for (const name of ['backupData', 'removeOldProgram', 'installCamera', 'copyProgram', 'removeProgram', 'createFolders', 'writeInstallRecord', 'removeInstallRecord', 'createDatabase', 'startDatabase', 'initializePlatform', 'startService', 'createShortcuts', 'removeShortcuts', 'registerUninstall', 'unregisterUninstall', 'stopAll'] as (keyof InstallOps)[])
+  for (const name of ['backupData', 'removeOldProgram', 'installCamera', 'copyProgram', 'removeProgram', 'registerService', 'unregisterService', 'createFolders', 'writeInstallRecord', 'removeInstallRecord', 'createDatabase', 'startDatabase', 'initializePlatform', 'startService', 'createShortcuts', 'removeShortcuts', 'registerUninstall', 'unregisterUninstall', 'stopAll'] as (keyof InstallOps)[])
     (ops as unknown as Record<string, unknown>)[name] = op(name);
   return { ops, calls };
 }
@@ -32,7 +33,7 @@ describe('install engine', () => {
     const { ops, calls } = fakeOps();
     const seen: InstallProgress[] = [];
     const r = await runInstall(ops, choices, scan(), (p) => seen.push(p));
-    expect(calls).toEqual(['installCamera', 'copyProgram', 'createFolders', 'writeInstallRecord', 'createDatabase', 'startDatabase', 'initializePlatform', 'startService', 'createShortcuts', 'registerUninstall']);
+    expect(calls).toEqual(['installCamera', 'copyProgram', 'registerService', 'createFolders', 'writeInstallRecord', 'createDatabase', 'startDatabase', 'initializePlatform', 'startService', 'createShortcuts', 'registerUninstall']);
     expect(r).toMatchObject({ state: 'DONE', warnings: 0, errors: 0 });
     expect(r.steps.every((s) => s.state === 'DONE')).toBe(true);
     expect(seen[0].steps[0].state).toBe('RUNNING');
@@ -69,9 +70,9 @@ describe('install engine', () => {
     const { ops, calls } = fakeOps({ startService: 'did not answer' });
     const r = await runInstall(ops, choices, scan(false), () => undefined);
     expect(r).toMatchObject({ state: 'FAILED', errors: 1, rolledBack: true, error: 'NxGen service and database schema: did not answer' });
-    expect(r.steps.map((s) => s.state)).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'FAILED', 'SKIPPED', 'SKIPPED']);
+    expect(r.steps.map((s) => s.state)).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'FAILED', 'SKIPPED', 'SKIPPED']);
     // Folders and the database have no undo at all.
-    expect(calls.slice(calls.indexOf('startService') + 1)).toEqual(['stopAll', 'removeInstallRecord', 'removeProgram']);
+    expect(calls.slice(calls.indexOf('startService') + 1)).toEqual(['stopAll', 'removeInstallRecord', 'unregisterService', 'removeProgram']);
   });
 });
 
@@ -80,7 +81,7 @@ describe('installation on disk', () => {
   afterAll(() => rmSync(root, { recursive: true, force: true }));
   const pkg = join(root, 'package');
   const locations = { application: join(root, 'Program Files', 'NxGen'), data: join(root, 'data'), backup: join(root, 'backup') };
-  const make = () => new Installation({ packageDir: pkg, locations, programDataDir: join(root, 'ProgramData'), installationId: 'NXI-2026-TEST01', buildNumber: '1', localBuild: true, userDataPath: join(root, 'user'), trustedKeys: [], platform: 'linux' });
+  const make = () => new Installation({ packageDir: pkg, locations, programDataDir: join(root, 'ProgramData'), installationId: 'NXI-2026-TEST01', buildNumber: '1', localBuild: true, trustedKeys: [], platform: 'linux' });
 
   beforeAll(() => {
     mkdirSync(join(pkg, 'resources', 'server', 'dist'), { recursive: true });
@@ -107,6 +108,22 @@ describe('installation on disk', () => {
     expect(existsSync(join(locations.application, 'keep.txt'))).toBe(true);
   });
 
+  it('installs only the files the release manifest lists', async () => {
+    const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+    const files = [{ path: 'NxGen.exe', size: 3, sha256: sha('exe') }, { path: 'resources/server/dist/main.js', size: 1, sha256: sha('1') }];
+    writeFileSync(join(pkg, 'manifest.json'), JSON.stringify({ format: 'NXMANIFEST-1', product: 'NxGen', publisher: 'x', version: '2.0.0', buildNumber: '1', files, migrations: [] }));
+    // Left in the package by a build tool after the manifest was written: no checksum, so not installed.
+    writeFileSync(join(pkg, 'resources', 'elevate.exe'), 'unlisted');
+    const to = join(root, 'Manifest Only');
+    const i = new Installation({ ...make().o, locations: { ...locations, application: to } });
+    expect(await i.copyProgram()).toMatch(/1 unlisted file\(s\) left out/);
+    expect(existsSync(join(to, 'NxGen.exe'))).toBe(true);
+    expect(existsSync(join(to, 'manifest.json'))).toBe(true);
+    expect(existsSync(join(to, 'resources', 'elevate.exe'))).toBe(false);
+    rmSync(join(pkg, 'manifest.json'));
+    rmSync(join(pkg, 'resources', 'elevate.exe'));
+  });
+
   it('records the locations where the app looks for them, and puts back an earlier record on rollback', async () => {
     const i = make();
     await i.createFolders();
@@ -129,7 +146,7 @@ describe('installation on disk', () => {
     mkdirSync(join(old, 'resources'), { recursive: true });
     writeFileSync(join(old, 'NxGen'), 'old');
     const existing = { version: '2.0.0', installDir: old, dataDir: locations.data, installedBy: 'SMART_INSTALLER' as const, platformInstanceId: null, dataOnly: false };
-    const i = new Installation({ packageDir: pkg, locations, existing, programDataDir: join(root, 'ProgramData'), installationId: 'NXI-2026-UPG001', buildNumber: '1', localBuild: true, userDataPath: join(root, 'user'), trustedKeys: [], platform: 'linux' });
+    const i = new Installation({ packageDir: pkg, locations, existing, programDataDir: join(root, 'ProgramData'), installationId: 'NXI-2026-UPG001', buildNumber: '1', localBuild: true, trustedKeys: [], platform: 'linux' });
     expect(await i.backupData()).toMatch(/^2 files/);
     expect(existsSync(join(locations.backup, 'pre-upgrade-NXI-2026-UPG001', 'database', 'PG_VERSION'))).toBe(true);
     expect(await i.removeOldProgram()).toMatch(/records untouched/);
@@ -182,6 +199,11 @@ describe('uninstall', () => {
     expect(script).toContain('rmdir /s /q "C:\\Program Files\\NxGen"');
     expect(script).toContain('del /f /q "C:\\Users\\Public\\Desktop\\NxGen.lnk"');
     expect(script).toContain('reg delete "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\NxGen"');
+    // The Windows service is stopped (and waited for) and removed before the program folder goes.
+    const lines = script.split('\r\n');
+    expect(lines.indexOf('sc stop NxGen >nul 2>&1')).toBeGreaterThan(-1);
+    expect(lines.indexOf('sc delete NxGen >nul 2>&1')).toBeGreaterThan(lines.indexOf('sc stop NxGen >nul 2>&1'));
+    expect(lines.findIndex((l) => l.includes('rmdir /s /q'))).toBeGreaterThan(lines.indexOf('sc delete NxGen >nul 2>&1'));
     const destructive = script.split('\r\n').filter((l) => /rmdir|del |reg delete/.test(l));
     expect(destructive.some((l) => l.includes('ProgramData\\NxGen'))).toBe(false);
   });

@@ -52,6 +52,33 @@ export interface InstallRecord {
   application: string;
   data: string;
   backup: string;
+  /**
+   * The Windows service that runs the database and the NxGen service (absent on installations made before
+   * it existed, where NxGen starts them itself as the signed-in user).
+   */
+  service?: string;
+}
+
+/** What the NxGen Windows service is doing, written by service-host.ts where NxGen and the installer read it. */
+export type ServicePhase = 'DATABASE' | 'PLATFORM' | 'SERVICE' | 'RUNNING' | 'STOPPED' | 'FAILED';
+export interface ServiceState {
+  phase: ServicePhase;
+  at: string;
+  pid: number;
+  /** Why it failed, in words for the screen. */
+  error?: string;
+}
+export const SERVICE_STATE_FILE = 'service-state.json';
+export const serviceLogDirectory = (machineDir: string) => join(machineDir, 'logs');
+export const serviceStatePath = (machineDir: string) => join(serviceLogDirectory(machineDir), SERVICE_STATE_FILE);
+
+export function readServiceState(machineDir: string): ServiceState | null {
+  try {
+    const s = JSON.parse(readFileSync(serviceStatePath(machineDir), 'utf8')) as ServiceState;
+    return typeof s?.phase === 'string' ? s : null;
+  } catch {
+    return null;
+  }
 }
 
 export function readInstallRecord(dir: string): InstallRecord | null {

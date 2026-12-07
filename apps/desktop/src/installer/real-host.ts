@@ -26,7 +26,7 @@ interface WindowsFacts {
   antivirus: { name: string; enabled: boolean | null }[];
   firewallEnabled: boolean | null;
   vcRuntime: { installed: boolean; version: string | null };
-  idsPeak: { installed: boolean; version: string | null };
+  idsPeak: { installed: boolean; version: string | null; name: string | null };
   nxgen: { installLocation: string | null; version: string | null; key: string | null } | null;
 }
 
@@ -58,8 +58,10 @@ if ($profiles) { $fw = ($profiles | Where-Object { $_.Enabled -eq $true }).Count
 $vc = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64'
 $vcInfo = @{ installed = ($vc -ne $null -and $vc.Installed -eq 1); version = $vc.Version }
 $uninst = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*') | ForEach-Object { Get-ItemProperty $_ }
-$ids = $uninst | Where-Object { $_.DisplayName -like 'IDS peak*' } | Select-Object -First 1
-$idsInfo = @{ installed = ($ids -ne $null); version = $ids.DisplayVersion }
+# IDS peak registers several entries (the SDK itself, and components with their own version numbers).
+# The SDK is the one named just "IDS peak <version>"; failing that, the entry with the highest version.
+$ids = @($uninst | Where-Object { $_.DisplayName -like 'IDS peak*' }) | Sort-Object @{ Expression = { if ($_.DisplayName -match '^IDS peak(\s+v?[\d\.]+)?(\s+\(.*\))?\s*$') { 0 } else { 1 } } }, @{ Expression = { $v = [version]'0.0'; [void][version]::TryParse(($_.DisplayVersion -replace '[^\d\.].*$', ''), [ref]$v); $v }; Descending = $true } | Select-Object -First 1
+$idsInfo = @{ installed = ($ids -ne $null); version = $ids.DisplayVersion; name = $ids.DisplayName }
 $nx = $uninst | Where-Object { $_.DisplayName -eq 'NxGen' -or $_.DisplayName -like 'NxGen *' } | Select-Object -First 1
 $nxInfo = $null
 if ($nx) { $nxInfo = @{ installLocation = $nx.InstallLocation; version = $nx.DisplayVersion; key = ($nx.PSPath -replace '^.*::', '' -replace '^HKEY_LOCAL_MACHINE', 'HKLM') } }
@@ -107,7 +109,7 @@ export function createRealHost(options: RealHostOptions): Host {
       const bits = os.arch() === 'ia32' || os.arch() === 'arm' ? 32 : 64;
       if (platform === 'win32') {
         const build = Number(os.release().split('.')[2]) || null;
-        return { name: f?.productName ?? os.version(), version: f?.displayVersion ?? '', build, arch: os.arch(), bits };
+        return { name: windowsName(f?.productName ?? os.version(), build), version: f?.displayVersion ?? '', build, arch: os.arch(), bits };
       }
       return { name: platform === 'darwin' ? 'macOS' : os.version(), version: platform === 'darwin' ? await macVersion() : os.release(), build: null, arch: os.arch(), bits };
     },
@@ -160,7 +162,7 @@ export function createRealHost(options: RealHostOptions): Host {
     },
     async idsPeak(): Promise<ComponentInfo> {
       const f = await windowsFacts();
-      return f ? { installed: f.idsPeak.installed, version: f.idsPeak.version } : { installed: false, version: null };
+      return f ? { installed: f.idsPeak.installed, version: f.idsPeak.version, name: idsPeakName(f.idsPeak.name, f.idsPeak.version) } : { installed: false, version: null };
     },
     async vcRuntime(): Promise<ComponentInfo> {
       const f = await windowsFacts();
@@ -205,6 +207,22 @@ export function createRealHost(options: RealHostOptions): Host {
       }
     },
   };
+}
+
+/**
+ * Windows 11 still calls itself "Windows 10" in the registry value everyone reads (ProductName); what tells
+ * them apart is the build number: 22000 and above is Windows 11.
+ */
+export function windowsName(productName: string, build: number | null): string {
+  return build !== null && build >= 22000 ? productName.replace(/Windows 10\b/, 'Windows 11') : productName;
+}
+
+/** The entry's name without the version it repeats: "IDS peak 2.20.0.0" + "2.20.0.0" → "IDS peak". */
+export function idsPeakName(displayName: string | null, version: string | null): string | null {
+  if (!displayName) return null;
+  let name = displayName.trim();
+  if (version && name.endsWith(version)) name = name.slice(0, -version.length).trim();
+  return name.replace(/\s+v?[\d.]+$/, '').trim() || 'IDS peak';
 }
 
 async function macVersion(): Promise<string> {

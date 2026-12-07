@@ -1,10 +1,10 @@
 import { app, BrowserWindow, dialog } from 'electron';
-import type { ChildProcess } from 'child_process';
+import { ChildProcess, execFile } from 'child_process';
 import { existsSync, writeFileSync } from 'fs';
 import * as path from 'path';
 import { checkLicense, loadShellTrustedKeys, ShellLicenseResult } from './license-check';
 import { LocalDatabase } from '@crescent/local-postgres';
-import { databaseChoice, machineDirectory, readServiceSettings, runSmartInstaller, SERVICE_ENV_FILE, startService } from './service';
+import { databaseChoice, machineDirectory, programDataDirectory, readInstallRecord, readServiceSettings, readServiceState, runSmartInstaller, SERVICE_ENV_FILE, serviceLogDirectory, startService } from './service';
 import { UNINSTALL_FLAG } from './installer/install-ops';
 import { runUninstall } from './installer/uninstall';
 import { openSmartInstaller, SMART_INSTALLER_FLAG } from './installer/wizard';
@@ -35,6 +35,12 @@ let licenseResult: ShellLicenseResult = { kind: 'SERVICE_UNAVAILABLE' };
 let service: ChildProcess | null = null;
 let serviceLog = '';
 let serviceStopped = false;
+/**
+ * A Smart Installer installation runs the database and the NxGen service as a Windows service (install.json
+ * names it). NxGen is then only the window: it starts nothing itself and cannot read the record folders.
+ */
+const windowsService = app.isPackaged && process.platform === 'win32' ? (readInstallRecord(programDataDirectory())?.service ?? null) : null;
+const windowsServiceData = windowsService ? machineDirectory(app.getPath('userData')) : null;
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -59,10 +65,27 @@ async function waitForLicenseService(win: BrowserWindow): Promise<ShellLicenseRe
       await win.loadURL(
         shellPage('Starting NxGen services…', '<p>Waiting for the local NxGen License Service to start.</p>', 'info'),
       );
+      // The service starts with Windows; if it was stopped, ask Windows to start it (a signed-in user may).
+      if (windowsService) execFile('sc.exe', ['start', windowsService], { windowsHide: true }, () => undefined);
     }
+    if (windowsService && windowsServiceData && attempt > 0 && attempt % 10 === 0) await showServiceProblem(win, windowsService, windowsServiceData);
     if (SMOKE_TEST && attempt >= (app.isPackaged ? 40 : 2)) return result;
     await new Promise((r) => setTimeout(r, 3000));
   }
+}
+
+/** The Windows service has not answered for a while: say what it reported, and keep waiting for it. */
+async function showServiceProblem(win: BrowserWindow, name: string, dataDir: string): Promise<void> {
+  const state = readServiceState(dataDir);
+  const why = state?.phase === 'FAILED' && state.error ? `<p>${escapeHtml(state.error)}</p>` : '<p>The NxGen Windows service has not answered yet.</p>';
+  await win.loadURL(
+    shellPage(
+      'NxGen is not running on this computer',
+      `${why}<p>NxGen keeps trying. If this stays, ask an administrator to start the Windows service <code>${escapeHtml(name)}</code> (Services), or restart the computer.</p>
+       <p>Details: <code>${escapeHtml(serviceLogDirectory(dataDir))}</code></p>`,
+      'fail',
+    ),
+  );
 }
 
 function showRejected(win: BrowserWindow, result: Extract<ShellLicenseResult, { kind: 'REJECTED' }>) {
@@ -96,7 +119,7 @@ function guardNavigation(win: BrowserWindow) {
 
 /** Starts the local service in a packaged app. Returns false, with a page explaining why, if it cannot. */
 async function bootService(win: BrowserWindow): Promise<boolean> {
-  if (!app.isPackaged || service) return true;
+  if (!app.isPackaged || service || windowsService) return true;
   const userData = app.getPath('userData');
   const machineDir = machineDirectory(userData);
   const settings = readServiceSettings([path.join(machineDir, SERVICE_ENV_FILE), path.join(userData, SERVICE_ENV_FILE)]);

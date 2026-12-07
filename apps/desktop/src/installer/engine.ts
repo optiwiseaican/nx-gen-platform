@@ -17,20 +17,26 @@ export interface InstallOps {
   installCamera(): Promise<string>;
   copyProgram(): Promise<string>;
   removeProgram(): Promise<void>;
+  /** Registers the Windows service that runs the database and the NxGen service (not started yet). */
+  registerService(): Promise<string>;
+  unregisterService(): Promise<void>;
+  /** Creates the folders and closes them to everyone but the service account, SYSTEM and Administrators. */
   createFolders(): Promise<string>;
   writeInstallRecord(): Promise<string>;
   removeInstallRecord(): Promise<void>;
+  /** Starts the Windows service, which creates the database cluster when there is none. */
   createDatabase(): Promise<string>;
+  /** Waits until the service has the database running. */
   startDatabase(): Promise<string>;
   /** Platform Instance identity, trust keys and the installation record (the service's own installer step). */
   initializePlatform(): Promise<string>;
-  /** Starts the NxGen service, which applies the database schema, and waits until it answers. */
+  /** Waits until the NxGen service, which applies the database schema, answers. */
   startService(): Promise<string>;
   createShortcuts(): Promise<string>;
   removeShortcuts(): Promise<void>;
   registerUninstall(): Promise<string>;
   unregisterUninstall(): Promise<void>;
-  /** Stops the service and the database this run started. */
+  /** Rollback: stops the service and the database this run started. */
   stopAll(): Promise<void>;
   log(line: string): void;
   logFile: string | null;
@@ -55,7 +61,8 @@ export function installSteps(ops: InstallOps, choices: InstallerChoices, scan: S
   if (installs('CAMERA') && choices.installCamera) steps.push({ id: 'CAMERA', label: 'IDS camera software', run: () => ops.installCamera(), optional: true });
   steps.push(
     { id: 'PROGRAM', label: 'NxGen application', run: () => ops.copyProgram(), undo: () => ops.removeProgram() },
-    { id: 'FOLDERS', label: 'Controlled-data and backup folders', run: () => ops.createFolders() },
+    { id: 'WINDOWS_SERVICE', label: 'NxGen Windows service', run: () => ops.registerService(), undo: () => ops.unregisterService() },
+    { id: 'FOLDERS', label: 'Controlled-data and backup folders, closed to Windows users', run: () => ops.createFolders() },
     { id: 'RECORD', label: 'Installation locations', run: () => ops.writeInstallRecord(), undo: () => ops.removeInstallRecord() },
     { id: 'DATABASE_ENGINE', label: 'NxGen database engine', run: () => ops.createDatabase() },
     { id: 'DATABASE_START', label: 'Start the database', run: () => ops.startDatabase() },

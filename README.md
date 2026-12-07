@@ -108,21 +108,34 @@ activation screen with the key filled in: **Save Activation Request** → carry 
 `NxGen-Setup-2.0.0.exe` is the 12-step NxGen Smart Installer (`docs/smart-installer-plan.md`): a stub that unpacks
 NxGen to a temporary folder (splash picture, administrator rights) and starts it; NxGen then opens as the
 installation wizard instead of the application (also `NxGen --smart-installer`). There are no Windows setup pages.
-What it does on a new installation: checks the package against its manifest, scans the computer, copies the program,
-creates the data and backup folders, records them in `C:\ProgramData\NxGen\install.json`, creates and starts the
-built-in database, creates the Platform Instance identity, starts the service (which applies the schema), creates the
-shortcuts and the Windows "Apps" entry, verifies files / database / security / services, and writes the evidence
+What it does on a new installation: checks the package against its manifest, scans the computer, copies the program
+(only files the manifest lists), registers the Windows service `NxGen`, creates the data and backup folders and closes
+them to Windows users, records them in `C:\ProgramData\NxGen\install.json`, starts the service — which creates and
+starts the built-in database, creates the Platform Instance identity and starts the NxGen service (which applies the
+schema) — creates the shortcuts and the Windows "Apps" entry, verifies files / database / security / services, and writes the evidence
 documents (JSON, with a SHA-256 manifest) to `<data>\installation\<installation id>\`. A failed step undoes what the
 run installed; the data folder is never removed. Log: `C:\ProgramData\NxGen\logs\installer-<id>.log`.
-Uninstall: Windows Settings → Apps → NxGen (`NxGen.exe --uninstall`); the data folder is kept.
+Uninstall: Windows Settings → Apps → NxGen (`NxGen.exe --uninstall`): the Windows service is stopped and removed with
+the program; the data folder is kept.
+
+**Windows service and permissions.** The database and the NxGen service run in one Windows service, `NxGen`
+(`resources\service\NxGenService.exe`, compiled from `apps/desktop/service-wrapper/NxGenService.cs` by the build;
+it runs `service-host.js`), under its own account `NT SERVICE\NxGen`, starting with Windows and restarted by Windows
+if it ends. The NxGen window starts nothing itself. The record folders (database, `data\` with keys, licences and
+identity, backups, installation evidence) are open only to that account, SYSTEM and Administrators; Windows users may
+read `install.json` and the `logs` folders, nothing else. Logs: `<data>\logs\service-host.log`, `service.log`,
+`service-state.json`; `C:\ProgramData\NxGen\logs\service-wrapper.log`. An administrator stops or starts it in
+Services (or `sc stop NxGen` / `sc start NxGen`).
 
 Upgrade (NxGen already installed, by either setup): the wizard copies `database\` and `data\` to
 `<backup>\pre-upgrade-<id>\`, removes the earlier program folder and its Windows entry, then installs as above; the
 records stay where they are. Close NxGen first.
 
 Not built yet: Repair, silent install, PDF
-evidence, Windows services, a signed release manifest and a code-signed setup (a build made on site shows both as
-warnings). The setup files are not compressed (about 0.5 GB) so that they unpack quickly. `NxGen-Standard-Setup-2.0.0.exe`, the earlier standard Windows setup, is still built as a fallback.
+evidence, a signed release manifest and a code-signed setup (a build made on site shows both as
+warnings, and trusts the development licence keys). The setup file is not compressed (about 0.5 GB) so that it unpacks
+quickly. The earlier standard Windows setup is no longer built (it leaves the record folders open to every Windows
+user); `NXGEN_STANDARD_SETUP=1 npm run package:win` still builds it for a test.
 
 - `npm run dev:installer` builds the screens (`apps/desktop/installer-ui` → `dist/installer-ui`) and opens the wizard
   from the repository on this computer; it stops after the plan (screen 8) and nothing is installed. On macOS the

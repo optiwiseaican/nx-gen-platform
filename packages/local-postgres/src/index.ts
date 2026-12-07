@@ -137,13 +137,21 @@ export class LocalDatabase {
       await this.startServer();
       this.owned = true;
     }
+    return this.connectionUrl();
+  }
+
+  /** The service's DATABASE_URL, from the credentials kept beside the cluster. */
+  connectionUrl(): string {
     const c = this.credentials();
     return `postgres://${c.user}:${encodeURIComponent(c.password)}@127.0.0.1:${c.port}/${DATABASE}`;
   }
 
-  /** Stops the server if this session started it (fast shutdown: open transactions roll back, data is safe). */
-  async stop(): Promise<void> {
-    if (!this.owned) return;
+  /**
+   * Stops the server if this session started it (fast shutdown: open transactions roll back, data is safe).
+   * `always`: also when it was found running — the NxGen Windows service is the only one that runs it.
+   */
+  async stop(always = false): Promise<void> {
+    if (!this.owned && !always) return;
     this.owned = false;
     await this.tool('pg_ctl', ['stop', '-D', this.dataDir, '-m', 'fast', '-w', '-t', '60'], 90_000).catch(() => undefined);
   }
