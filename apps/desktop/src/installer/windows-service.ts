@@ -230,12 +230,19 @@ export async function deleteService(): Promise<void> {
 }
 
 /** A folder's permissions as SDDL (PowerShell Get-Acl); null when they cannot be read. */
-export async function folderSddl(dir: string): Promise<string | null> {
+export async function folderSddl(dir: string): Promise<{ sddl: string } | { error: string }> {
   try {
-    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', '(Get-Acl -LiteralPath $args[0]).Sddl', dir], { windowsHide: true, timeout: 60_000 });
-    return stdout.trim() || null;
-  } catch {
-    return null;
+    // With -Command, PowerShell joins further arguments into the command text ($args stays empty),
+    // so the path travels in an environment variable.
+    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', '(Get-Acl -LiteralPath $env:NXGEN_ACL_PATH).Sddl'], {
+      windowsHide: true,
+      timeout: 60_000,
+      env: { ...process.env, NXGEN_ACL_PATH: dir },
+    });
+    const sddl = stdout.trim();
+    return sddl ? { sddl } : { error: 'Windows returned no permissions' };
+  } catch (err) {
+    return { error: failure(err) };
   }
 }
 

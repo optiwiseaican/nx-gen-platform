@@ -502,9 +502,9 @@ export class Installation implements InstallOps {
       const manifest = existsSync(path.join(app, MANIFEST_FILE)) ? parseManifest(readFileSync(path.join(app, MANIFEST_FILE), 'utf8')) : null;
       const listed = manifest?.files.filter((f) => !NOT_INSTALLED(f.path)) ?? [];
       return [
-        await item('Program files match the package manifest', `SHA-256 of every file in ${app} compared with manifest.json`, `${listed.length} files identical`, () => {
+        await item('Program files match the package manifest', `SHA-256 of every file in ${app} compared with manifest.json`, `${listed.length} files identical`, async () => {
           if (!manifest) throw new Error('manifest.json is missing from the installed program');
-          const bad = fileMismatches(manifest.files, app, NOT_INSTALLED);
+          const bad = await fileMismatches(manifest.files, app, NOT_INSTALLED);
           if (bad.length) throw new Error(`${bad.length} files differ: ${bad.slice(0, 4).join(', ')}${bad.length > 4 ? ', …' : ''}`);
           return `${listed.length} files identical (SHA-256)`;
         }),
@@ -641,8 +641,9 @@ export class Installation implements InstallOps {
     const expected = `${SERVICE_ACCOUNT}, SYSTEM and Administrators only`;
     const check = (label: string, dir: string, allowRead: boolean) =>
       item(label, `Permissions of ${dir} read back from Windows (Get-Acl)`, allowRead ? `${expected}; Users may read` : expected, async () => {
-        const sddl = await folderSddl(dir);
-        if (!sddl) throw new Error(`The permissions of ${dir} could not be read`);
+        const read = await folderSddl(dir);
+        if ('error' in read) throw new Error(`The permissions of ${dir} could not be read: ${read.error}`);
+        const sddl = read.sddl;
         const broad = broadAccess(sddl).filter((b) => !(allowRead && /\(read/.test(b)));
         if (broad.length) throw new Error(`Also open to: ${broad.join(', ')}`);
         return `No access for ordinary Windows users${allowRead ? ' beyond reading' : ''} (${sddl.length > 300 ? `${sddl.slice(0, 300)}…` : sddl})`;

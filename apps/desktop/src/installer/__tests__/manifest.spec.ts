@@ -18,23 +18,23 @@ describe('release manifest', () => {
     writeFileSync(join(root, 'resources', 'server', 'main.js'), 'console.log(1)');
   });
 
-  it('lists every file with its hash, signs, and verifies the files on disk', () => {
+  it('lists every file with its hash, signs, and verifies the files on disk', async () => {
     const signed = signManifest(buildManifest(root, meta), vendor.privateKeyPem, vendor.publicKeyPem);
     expect(signed.files.map((f) => f.path)).toEqual(['NxGen.exe', 'resources/server/main.js']);
-    const v = verifyManifest(JSON.stringify(signed), trusted, root);
+    const v = await verifyManifest(JSON.stringify(signed), trusted, root);
     expect(v).toMatchObject({ ok: true, checked: 2 });
   });
 
-  it('refuses an unknown key, a changed manifest and a changed file, in that order', () => {
+  it('refuses an unknown key, a changed manifest and a changed file, in that order', async () => {
     const signed = signManifest(buildManifest(root, meta), vendor.privateKeyPem, vendor.publicKeyPem);
     const foreign = signManifest(buildManifest(root, meta), other.privateKeyPem, other.publicKeyPem);
-    expect(verifyManifest(JSON.stringify(foreign), trusted, root)).toMatchObject({ ok: false, stage: 'KEY' });
+    expect(await verifyManifest(JSON.stringify(foreign), trusted, root)).toMatchObject({ ok: false, stage: 'KEY' });
     const edited = { ...signed, version: '9.9.9' };
-    expect(verifyManifest(JSON.stringify(edited), trusted, root)).toMatchObject({ ok: false, stage: 'SIGNATURE' });
+    expect(await verifyManifest(JSON.stringify(edited), trusted, root)).toMatchObject({ ok: false, stage: 'SIGNATURE' });
     writeFileSync(join(root, 'NxGen.exe'), 'tampered');
-    expect(verifyManifest(JSON.stringify(signed), trusted, root)).toMatchObject({ ok: false, stage: 'FILES', mismatches: ['NxGen.exe'] });
+    expect(await verifyManifest(JSON.stringify(signed), trusted, root)).toMatchObject({ ok: false, stage: 'FILES', mismatches: ['NxGen.exe'] });
     rmSync(join(root, 'resources', 'server', 'main.js'));
-    expect(verifyManifest(JSON.stringify(signed), trusted, root)).toMatchObject({ ok: false, stage: 'FILES', mismatches: ['NxGen.exe', 'resources/server/main.js (missing)'] });
-    expect(verifyManifest('{"nope":1}', trusted, root)).toMatchObject({ ok: false, stage: 'PARSE' });
+    expect(await verifyManifest(JSON.stringify(signed), trusted, root)).toMatchObject({ ok: false, stage: 'FILES', mismatches: ['NxGen.exe', 'resources/server/main.js (missing)'] });
+    expect(await verifyManifest('{"nope":1}', trusted, root)).toMatchObject({ ok: false, stage: 'PARSE' });
   });
 });

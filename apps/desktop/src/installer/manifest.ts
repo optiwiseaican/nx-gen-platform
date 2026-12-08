@@ -4,7 +4,8 @@
  * "Installer Verification" screen checks the signature and then every file against it.
  */
 import { createHash } from 'crypto';
-import { readdirSync, readFileSync, statSync } from 'fs';
+import { createReadStream, readdirSync, readFileSync, statSync } from 'fs';
+import { stat } from 'fs/promises';
 import { join, relative, sep } from 'path';
 import { canonicalize, computeKeyId, signingMessage, signMessage, TrustedKey, verifyMessage } from '@crescent/licensing';
 
@@ -38,6 +39,20 @@ export interface SignedManifest extends ManifestPayload {
 
 export const sha256File = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
+/**
+ * The same hash read in pieces. The installer window runs in this process: reading hundreds of
+ * megabytes in one go freezes it and Windows shows "Not Responding".
+ */
+export function sha256FileAsync(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    createReadStream(file, { highWaterMark: 1024 * 1024 })
+      .on('data', (chunk) => hash.update(chunk))
+      .on('error', reject)
+      .on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
 /** Every file under root (sorted), excluding the manifest itself and anything the filter rejects. */
 export function listFiles(root: string, keep: (relativePath: string) => boolean = () => true): ManifestFile[] {
   const out: ManifestFile[] = [];
@@ -70,7 +85,7 @@ export type ManifestVerdict =
   | { ok: false; stage: 'PARSE' | 'KEY' | 'SIGNATURE' | 'FILES'; reason: string; manifest: SignedManifest | null; mismatches?: string[] };
 
 /** Signature first, then the files: nothing in an unsigned manifest is believed. */
-export function verifyManifest(text: string, trustedKeys: TrustedKey[], root: string | null): ManifestVerdict {
+export async function verifyManifest(text: string, trustedKeys: TrustedKey[], root: string | null): Promise<ManifestVerdict> {
   let manifest: SignedManifest;
   try {
     manifest = JSON.parse(text) as SignedManifest;
@@ -86,21 +101,21 @@ export function verifyManifest(text: string, trustedKeys: TrustedKey[], root: st
   if (!verifyMessage(message, signature.value, key.publicKeyPem))
     return { ok: false, stage: 'SIGNATURE', reason: 'The signature does not match the manifest: it was changed after signing.', manifest };
   if (root === null) return { ok: true, manifest, signedBy: key, checked: 0 };
-  const mismatches = fileMismatches(manifest.files, root);
+  const mismatches = await fileMismatches(manifest.files, root);
   if (mismatches.length)
     return { ok: false, stage: 'FILES', reason: `${mismatches.length} of ${manifest.files.length} files differ from the signed manifest.`, manifest, mismatches };
   return { ok: true, manifest, signedBy: key, checked: manifest.files.length };
 }
 
 /** The files that are missing or differ from their manifest entry (size, then SHA-256). */
-export function fileMismatches(files: ManifestFile[], root: string, skip: (relativePath: string) => boolean = () => false): string[] {
+export async function fileMismatches(files: ManifestFile[], root: string, skip: (relativePath: string) => boolean = () => false): Promise<string[]> {
   const mismatches: string[] = [];
   for (const f of files) {
     if (skip(f.path)) continue;
     const full = join(root, ...f.path.split('/'));
     try {
-      const st = statSync(full);
-      if (st.size !== f.size || sha256File(full) !== f.sha256) mismatches.push(f.path);
+      const st = await stat(full);
+      if (st.size !== f.size || (await sha256FileAsync(full)) !== f.sha256) mismatches.push(f.path);
     } catch {
       mismatches.push(`${f.path} (missing)`);
     }

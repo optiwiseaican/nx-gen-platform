@@ -89,7 +89,7 @@ export async function verifyPackage(o: VerifyPackageOptions): Promise<PackageVer
   const text = readFileSync(manifestPath, 'utf8');
   const unsignedLocal = o.localBuild ? parseManifest(text) : null;
   if (unsignedLocal && !unsignedLocal.signature) {
-    const mismatches = fileMismatches(unsignedLocal.files, o.packageDir);
+    const mismatches = await fileMismatches(unsignedLocal.files, o.packageDir);
     const versionOk = unsignedLocal.version === PRODUCT_VERSION;
     const why = 'This package was built on site (local build), so its manifest carries no publisher signature. A release from Crescent Scientific is signed.';
     return {
@@ -104,7 +104,7 @@ export async function verifyPackage(o: VerifyPackageOptions): Promise<PackageVer
       development: false,
     };
   }
-  const verdict = verifyManifest(text, o.trustedKeys, o.packageDir);
+  const verdict = await verifyManifest(text, o.trustedKeys, o.packageDir);
   if (!verdict.ok) {
     const reason = verdict.reason;
     const unsigned = verdict.stage === 'PARSE' || verdict.stage === 'KEY' || verdict.stage === 'SIGNATURE';
