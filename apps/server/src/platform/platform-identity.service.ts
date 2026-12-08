@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { existsSync } from 'fs';
 import { join } from 'path';
 import {
   createPlatformIdentity,
@@ -36,7 +37,7 @@ export interface IdentityState {
  */
 @Injectable()
 export class PlatformIdentityService {
-  private readonly identityPath: string;
+  readonly identityPath: string;
   private readonly installationPath: string;
 
   constructor(
@@ -86,7 +87,7 @@ export class PlatformIdentityService {
 
   /** Secure initialization: creates the Platform Instance identity exactly once. */
   initializeIdentity(): PlatformIdentity {
-    if (this.getIdentity().identity)
+    if (this.getIdentity().identity || existsSync(this.identityPath))
       throw new Error(
         'Platform identity already exists; it is never regenerated',
       );

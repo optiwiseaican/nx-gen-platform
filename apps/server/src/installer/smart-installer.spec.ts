@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { generateSigningKeyPair } from '@crescent/licensing';
@@ -85,5 +85,27 @@ describe('Smart Installer step (first start of an installed NxGen)', () => {
     const damaged = await runSmartInstaller({ ...config, platformVersion: '2.1.0' }, { serviceDir, checkDatabase: ok });
     expect(damaged.report!.checks.find((c) => c.id === 'IDENTITY')!.status).toBe('FAIL');
     expect(damaged.report!.verification).toBe('FAIL');
+  });
+
+  it('never makes a second identity: an unreadable or missing identity file fails the installation', async () => {
+    await runSmartInstaller(config, { serviceDir, checkDatabase: ok });
+    const first = platformOf().getIdentity().identity!.instanceId;
+    const identityFile = join(dataDir, 'platform', 'identity.json');
+    const original = readFileSync(identityFile, 'utf8');
+    const identityCheck = async () => (await runSmartInstaller({ ...config, platformVersion: '2.1.0' }, { serviceDir, checkDatabase: ok })).report!.checks.find((c) => c.id === 'IDENTITY')!;
+
+    writeFileSync(identityFile, 'not json');
+    expect((await identityCheck()).status).toBe('FAIL');
+    expect(readFileSync(identityFile, 'utf8')).toBe('not json');
+
+    rmSync(identityFile);
+    const missing = await identityCheck();
+    expect(missing.status).toBe('FAIL');
+    expect(missing.detail).toContain(first);
+    expect(existsSync(identityFile)).toBe(false);
+
+    writeFileSync(identityFile, original);
+    expect((await identityCheck()).status).toBe('PASS');
+    expect(platformOf().getIdentity().identity!.instanceId).toBe(first);
   });
 });

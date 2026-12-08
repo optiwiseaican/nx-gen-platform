@@ -1,5 +1,12 @@
 import { randomBytes } from 'crypto';
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'fs';
 import { arch, hostname, platform as osPlatform, release } from 'os';
 import { join, resolve } from 'path';
 import { Client } from 'pg';
@@ -37,6 +44,22 @@ export interface SmartInstallerOptions {
   now?: Date;
   /** Replaces the PostgreSQL connection check (tests). */
   checkDatabase?: () => Promise<string>;
+}
+
+/** The Platform Instance the system journal says was created on this computer, if any. */
+function earlierIdentity(journalPath: string): string | null {
+  if (!existsSync(journalPath)) return null;
+  for (const line of readFileSync(journalPath, 'utf8').split('\n')) {
+    if (!line.includes('PLATFORM_IDENTITY_CREATED')) continue;
+    try {
+      const id = (JSON.parse(line) as { platformInstanceId?: string })
+        .platformInstanceId;
+      if (id) return id;
+    } catch {
+      /* a cut-off line is not evidence */
+    }
+  }
+  return null;
 }
 
 /**
@@ -82,9 +105,20 @@ export async function runSmartInstaller(
   // Secure initialization: the identity is created once and never regenerated (a damaged one fails).
   let identity = current;
   await check('IDENTITY', 'Platform Instance identity', () => {
-    if (current && !intact)
-      throw new Error('The Platform Instance identity on this computer is damaged; it is never regenerated');
+    // An identity file that is present but cannot be read or does not verify is never replaced:
+    // a new identity would orphan the licence and every record bound to the earlier one.
+    if (!intact)
+      throw new Error(
+        `The Platform Instance identity on this computer (${platform.identityPath}) cannot be read or was changed; it is never regenerated`,
+      );
     if (!identity) {
+      // The journal remembers an identity that the data folder no longer shows: the folder was
+      // emptied, moved or closed to this account. Making a second identity would lose the licence.
+      const earlier = earlierIdentity(journal.path);
+      if (earlier)
+        throw new Error(
+          `This computer already has the Platform Instance ${earlier} (system journal), but ${platform.identityPath} is missing; a second identity is never created. Restore the data folder from its backup`,
+        );
       identity = platform.initializeIdentity();
       journal.record({
         category: 'PLATFORM',
