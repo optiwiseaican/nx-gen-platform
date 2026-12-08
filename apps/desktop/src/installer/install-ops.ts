@@ -56,6 +56,9 @@ export function shortcutFiles(env: NodeJS.ProcessEnv): string[] {
   return [path.win32.join(programData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'NxGen.lnk'), path.win32.join(publicDir, 'Desktop', 'NxGen.lnk')];
 }
 
+/** A licence that is on the computer but not in force is not the same as none: say which. */
+const notActive = (s: { state: string; errorCode: string | null }) => (s.state === 'NOT_ACTIVATED' ? 'not activated yet' : `licence not in force: ${s.state}${s.errorCode ? `, ${s.errorCode}` : ''}`);
+
 export class Installation implements InstallOps {
   readonly logFile: string | null;
   readonly journal: { at: string; line: string }[] = [];
@@ -385,7 +388,7 @@ export class Installation implements InstallOps {
     const deadline = Date.now() + 180_000;
     for (;;) {
       const status = await checkLicense(`http://127.0.0.1:${SERVICE_PORT}`, this.o.trustedKeys);
-      if (status.kind !== 'SERVICE_UNAVAILABLE') return `Schema applied; service answering on 127.0.0.1:${SERVICE_PORT} (licence: ${status.kind === 'VERIFIED' ? 'active' : status.kind === 'NOT_ACTIVE' ? 'not activated yet' : 'rejected'})`;
+      if (status.kind !== 'SERVICE_UNAVAILABLE') return `Schema applied; service answering on 127.0.0.1:${SERVICE_PORT} (licence: ${status.kind === 'VERIFIED' ? 'active' : status.kind === 'NOT_ACTIVE' ? notActive(status) : 'rejected'})`;
       const state = readServiceState(this.dataDir);
       if (state?.phase === 'FAILED') throw new Error(state.error || `The NxGen service stopped while starting; see ${this.serviceLog}`);
       if (Date.now() > deadline) throw new Error(`The NxGen service did not answer within 3 minutes; see ${this.serviceLog}`);
@@ -615,7 +618,7 @@ export class Installation implements InstallOps {
       await item('NxGen service answering', `HTTP request to 127.0.0.1:${SERVICE_PORT}; the licence certificate re-verified by the installer`, 'An answer', async () => {
         const status = await checkLicense(`http://127.0.0.1:${SERVICE_PORT}`, this.o.trustedKeys);
         if (status.kind === 'SERVICE_UNAVAILABLE') throw new Error(`No answer on 127.0.0.1:${SERVICE_PORT}; see ${this.serviceLog}`);
-        return `Licensing service: ${status.kind === 'VERIFIED' ? 'active' : status.kind === 'NOT_ACTIVE' ? 'waiting for activation' : `rejected (${status.errorCode})`}`;
+        return `Licensing service: ${status.kind === 'VERIFIED' ? 'active' : status.kind === 'NOT_ACTIVE' ? notActive(status) : `rejected (${status.errorCode})`}`;
       }),
       ...(report?.checks ?? []).map((c): VerificationItem => ({ label: c.label, status: c.status, method: "The NxGen service's own installation check (installation-report.json)", expected: 'PASS', actual: c.detail || c.status, ...(c.detail ? { detail: c.detail } : {}) })),
       ...(this.o.existing?.platformInstanceId
