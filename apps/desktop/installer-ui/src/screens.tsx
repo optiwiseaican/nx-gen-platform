@@ -579,7 +579,7 @@ export function Evidence({ evidence, exported, onExport }: { evidence: EvidenceP
 }
 
 // 12 --------------------------------------------------------------------------
-export function Complete({ ctx, verification, activationKey, keyError, onKey, startNxGen, onStart, onReport }: { ctx: InstallerContext; verification: InstallationVerificationReport | null; activationKey: string; keyError: string | null; onKey: (v: string) => void; startNxGen: boolean; onStart: (v: boolean) => void; onReport: () => void }) {
+export function Complete({ ctx, verification, activationKey, keyError, onKey, startNxGen, onStart, onReport, reportNote }: { ctx: InstallerContext; verification: InstallationVerificationReport | null; activationKey: string; keyError: string | null; onKey: (v: string) => void; startNxGen: boolean; onStart: (v: boolean) => void; onReport: () => void; reportNote?: string | null }) {
   const failed = verification?.result === 'FAIL';
   return (
     <div>
@@ -614,11 +614,12 @@ export function Complete({ ctx, verification, activationKey, keyError, onKey, st
         <Callout tone="warn" title="Next Step">Open NxGen, activate it (Save Activation Request → licence file from Crescent Scientific), create the first administrator, and complete IQ/OQ qualification before using NxGen in a production environment.</Callout>
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-4">
-        <Button onClick={onReport}>View Installation Report</Button>
+        <Button onClick={onReport}>Save Installation Report</Button>
         <label className="flex cursor-pointer items-center gap-2 text-sm font-bold">
           <input type="checkbox" className="accent-brand" checked={startNxGen} onChange={(e) => onStart(e.target.checked)} /> Open NxGen when I click Finish
         </label>
       </div>
+      {reportNote && <p className="mt-2 break-all text-xs text-muted select-text" role="status">{reportNote}</p>}
     </div>
   );
 }

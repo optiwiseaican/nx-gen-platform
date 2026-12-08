@@ -11,7 +11,7 @@ import * as path from 'path';
 import { loadShellTrustedKeys } from '../license-check';
 import { machineDirectory, programDataDirectory } from '../service';
 import { runInstall } from './engine';
-import { evidenceDir, exportEvidence, writeEvidence } from './evidence';
+import { evidenceDir, exportEvidence, installationReportHtml, writeEvidence } from './evidence';
 import { Installation } from './install-ops';
 import { MANIFEST_FILE, parseManifest, withoutAsar } from './manifest';
 import { runScan } from './checks';
@@ -224,8 +224,16 @@ export function openSmartInstaller(options: { configDir: string; localBuild: boo
     if (r.canceled || !r.filePaths[0]) return null;
     return exportEvidence(evidenceDir(installation.dataDir, installationId), r.filePaths[0], installationId);
   });
-  h('openInstallationReport', async () => {
-    if (lastEvidence) await shell.openPath(lastEvidence.dir);
+  // The evidence folder is closed to Windows users (Explorer cannot open it): the report is saved where the user chooses.
+  h('openInstallationReport', async (): Promise<string | null> => {
+    const ctx = await getContext();
+    if (!lastChoices || !lastProgress || !lastVerification) throw new Error('The installation has not been verified yet.');
+    const r = await dialog.showSaveDialog(win, { title: 'Save the Installation Report', defaultPath: path.join(app.getPath('documents'), `NxGen-Installation-Report-${installationId}.html`), filters: [{ name: 'Report (web page)', extensions: ['html'] }] });
+    if (r.canceled || !r.filePath) return null;
+    writeFileSync(r.filePath, installationReportHtml({ installationId, product: ctx.productName, version: ctx.version, buildNumber: ctx.buildNumber, publisher: ctx.publisher, choices: lastChoices, progress: lastProgress, verification: lastVerification, evidenceDir: lastEvidence?.dir ?? null }));
+    installation?.log(`Installation report saved to ${r.filePath}`);
+    void shell.openPath(r.filePath);
+    return r.filePath;
   });
   h('saveActivationKey', async (key: string): Promise<string | null> => {
     if (!installation) return 'Nothing has been installed yet.';

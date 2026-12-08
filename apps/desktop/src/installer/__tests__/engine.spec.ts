@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { summarize } from '../checks';
 import { InstallOps, runInstall } from '../engine';
-import { evidenceDir, exportEvidence, verifyEvidence, writeEvidence } from '../evidence';
+import { evidenceDir, exportEvidence, verifyEvidence, installationReportHtml, writeEvidence } from '../evidence';
 import { Installation } from '../install-ops';
 import type { CheckResult, InstallationVerificationReport, InstallerChoices, InstallProgress, ScanResult } from '../types';
 import { refusal, uninstallScript } from '../uninstall';
@@ -187,6 +187,14 @@ describe('installation on disk', () => {
     expect(verifyEvidence(copy)).toBe(true);
     writeFileSync(join(copy, 'installation-report.json'), '{}');
     expect(verifyEvidence(copy)).toBe(false);
+  });
+
+  it('writes the installation report as one readable page, with every check and no raw markup from the data', () => {
+    const verification: InstallationVerificationReport = { verifiedAt: '2026-12-03T00:01:00Z', result: 'PASS_WITH_WARNING', platformInstanceId: 'NXG-PLT-1', groups: [{ id: 'FILES', title: 'Platform files', items: [{ label: 'Files <match>', status: 'PASS', method: 'SHA-256', expected: '3 files', actual: '3 files' }] }] };
+    const progress: InstallProgress = { state: 'DONE', steps: [{ id: 'PROGRAM', label: 'NxGen application', state: 'DONE', detail: '3 files' }], startedAt: '2026-12-03T00:00:00Z', finishedAt: '2026-12-03T00:00:30Z', warnings: 0, errors: 0, logFile: null };
+    const html = installationReportHtml({ installationId: 'NXI-2026-TEST01', product: 'NxGen', version: '2.0.0', buildNumber: '1', publisher: 'CRESCENT SCIENTIFIC PVT. LTD.', choices, progress, verification });
+    for (const text of ['NXI-2026-TEST01', 'NXG-PLT-1', 'PASS WITH WARNING', 'NxGen application', 'Files &lt;match&gt;', 'SHA-256']) expect(html).toContain(text);
+    expect(html).not.toContain('<match>');
   });
 });
 

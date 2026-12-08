@@ -225,7 +225,8 @@ export interface InstallerApi2 {
   generateEvidence(): Promise<EvidencePackage>;
   /** Copies the evidence folder to a folder the user picks (a USB stick); the new folder's path. */
   exportEvidence(): Promise<string | null>;
-  openInstallationReport(): Promise<void>;
+  /** Asks where to save the readable report, opens it; the path, or null when cancelled. */
+  openInstallationReport(): Promise<string | null>;
   /** Saves the activation key for NxGen's first start; an error message when the key is malformed. */
   saveActivationKey(key: string): Promise<string | null>;
   /** Stops what the installer started, optionally opens NxGen, and closes the installer. */

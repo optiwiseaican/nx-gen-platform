@@ -23,6 +23,7 @@ function App() {
   // Screens 9–12
   const [install, setInstall] = useState<InstallProgress | null>(null);
   const [installStarted, setInstallStarted] = useState(false);
+  const [reportNote, setReportNote] = useState<string | null>(null);
   const [installCheck, setInstallCheck] = useState<InstallationVerificationReport | null>(null);
   const [evidence, setEvidence] = useState<EvidencePackage | null>(null);
   const [evidenceExport, setEvidenceExport] = useState<string | null>(null);
@@ -232,7 +233,7 @@ function App() {
       {step === 9 && ctx.availableSteps > 8 && <Installing progress={install} started={installStarted} upgrade={choices.installationType === 'UPGRADE'} />}
       {step === 10 && ctx.availableSteps > 8 && <InstallVerification report={installCheck} />}
       {step === 11 && ctx.availableSteps > 8 && <Evidence evidence={evidence} exported={evidenceExport} onExport={() => void api.exportEvidence().then((p) => p && setEvidenceExport(p)).catch((e: Error) => setEvidenceExport(`failed: ${e.message}`))} />}
-      {step === 12 && ctx.availableSteps > 8 && <Complete ctx={ctx} verification={installCheck} activationKey={activationKey} keyError={keyError} onKey={setActivationKey} startNxGen={startNxGen} onStart={setStartNxGen} onReport={() => void api.openInstallationReport()} />}
+      {step === 12 && ctx.availableSteps > 8 && <Complete ctx={ctx} verification={installCheck} activationKey={activationKey} keyError={keyError} onKey={setActivationKey} startNxGen={startNxGen} onStart={setStartNxGen} reportNote={reportNote} onReport={() => void api.openInstallationReport().then((file) => file && setReportNote(`Report saved and opened: ${file}`), (err: Error) => setReportNote(`The report could not be saved: ${err.message}`))} />}
     </Shell>
   );
 }

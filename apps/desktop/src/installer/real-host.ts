@@ -74,14 +74,20 @@ if ($nx) { $nxInfo = @{ installLocation = $nx.InstallLocation; version = $nx.Dis
 
 const WINDOWS_VOLUME_SCRIPT = String.raw`
 $ErrorActionPreference = 'SilentlyContinue'
-$letter = $args[0]
+$letter = $env:NXGEN_ARG0
 $v = Get-Volume -DriveLetter $letter
 $d = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($letter):'"
 @{ fileSystem = $v.FileSystem; driveType = $v.DriveType; free = $v.SizeRemaining; size = $v.Size; logicalType = $d.DriveType } | ConvertTo-Json -Compress
 `;
 
 async function powershell(script: string, args: string[] = []): Promise<string> {
-  const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script, ...args], { windowsHide: true, maxBuffer: 4 * 1024 * 1024, timeout: 60_000 });
+  const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+    windowsHide: true,
+    maxBuffer: 4 * 1024 * 1024,
+    timeout: 60_000,
+    // With -Command, PowerShell does not fill $args: a script reads its arguments as $env:NXGEN_ARG0, 1, …
+    env: { ...process.env, ...Object.fromEntries(args.map((a, n) => [`NXGEN_ARG${n}`, a])) },
+  });
   return stdout;
 }
 

@@ -190,7 +190,7 @@ function mockApi(): Api {
       return { dir: 'D:\\NxGenData\\installation\\NXI-2026-A3F9C2', integrity: 'VERIFIED', files: titles.map((title) => ({ title, file: `${title.toLowerCase().replace(/ /g, '-')}.json`, size: 2048, sha256: 'ab'.repeat(32) })) };
     },
     exportEvidence: async () => 'F:\\NxGen-Installation-Evidence-NXI-2026-A3F9C2',
-    openInstallationReport: async () => undefined,
+    openInstallationReport: async () => null,
     saveActivationKey: async (key: string) => (key.trim() && !key.trim().toUpperCase().startsWith('NXG') ? 'The activation key starts with NXG, for example NXG-7K3M-QW9P-X2TA.' : null),
     finish: async () => {
       console.log('finish');
