@@ -451,41 +451,36 @@ export function Installing({ progress, started, upgrade }: { progress: InstallPr
         </div>
         <span className="w-10 text-right text-sm font-bold tabular-nums">{pct}%</span>
       </div>
-      <div className="grid gap-4 md:grid-cols-[1fr_14rem]">
-        <ul className="grid min-w-0 content-start gap-0.5 text-sm">
-          {steps.map((s) => (
-            <li key={s.id} className="flex items-start gap-2 py-0.5">
-              <StatusIcon tone={s.state === 'DONE' ? 'pass' : s.state === 'WARNING' ? 'warn' : s.state === 'FAILED' ? 'fail' : s.state === 'RUNNING' ? 'progress' : 'pending'} className="mt-0.5 h-4 w-4 shrink-0" />
-              <span className="min-w-0 flex-1">
-                <span className={s.state === 'PENDING' || s.state === 'SKIPPED' ? 'text-muted' : 'text-ink'}>{s.label}</span>
-                {s.detail && <span className={`block text-xs ${s.state === 'FAILED' ? 'text-fail' : s.state === 'WARNING' ? 'text-warn' : 'text-muted'} ${s.state === 'DONE' ? 'truncate' : ''}`} title={s.detail}>{s.detail}</span>}
-              </span>
-              <span className={`shrink-0 text-xs font-bold ${s.state === 'DONE' ? 'text-pass' : s.state === 'WARNING' ? 'text-warn' : s.state === 'FAILED' ? 'text-fail' : s.state === 'RUNNING' ? 'text-brand' : 'text-muted'}`}>{STEP_WORD[s.state]}</span>
-            </li>
-          ))}
-          {!steps.length && (
-            <li className="flex items-center gap-2 text-muted">
-              <StatusIcon tone="progress" className="h-4 w-4" /> {started ? 'Starting…' : 'Waiting…'}
-            </li>
-          )}
-        </ul>
-        <div className="self-start rounded-md border border-brand/30 bg-brand-50 p-4 text-sm">
-          <p className="mb-2 font-bold text-ink">Installation Details</p>
-          <dl className="grid gap-2">
-            {[
-              ['Started', progress ? new Date(progress.startedAt).toLocaleTimeString() : '—'],
-              ['Elapsed Time', clock],
-              ['Warnings', String(progress?.warnings ?? 0)],
-              ['Errors', String(progress?.errors ?? 0)],
-            ].map(([k, v]) => (
-              <div key={k}>
-                <dt className="text-xs text-muted">{k}</dt>
-                <dd className="font-bold tabular-nums text-ink">{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      </div>
+      <dl className="mb-4 grid grid-cols-4 divide-x divide-line rounded-md border border-line bg-white text-sm">
+        {[
+          ['Started', progress ? new Date(progress.startedAt).toLocaleTimeString() : '—'],
+          ['Elapsed time', clock],
+          ['Warnings', String(progress?.warnings ?? 0)],
+          ['Errors', String(progress?.errors ?? 0)],
+        ].map(([k, v]) => (
+          <div key={k} className="min-w-0 px-4 py-2">
+            <dt className="text-xs text-muted">{k}</dt>
+            <dd className={`truncate font-bold tabular-nums ${k === 'Errors' && v !== '0' ? 'text-fail' : k === 'Warnings' && v !== '0' ? 'text-warn' : 'text-ink'}`}>{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <ul className="flex min-w-0 flex-col gap-0.5 text-sm">
+        {steps.map((s) => (
+          <li key={s.id} className="flex items-start gap-2 py-0.5">
+            <StatusIcon tone={s.state === 'DONE' ? 'pass' : s.state === 'WARNING' ? 'warn' : s.state === 'FAILED' ? 'fail' : s.state === 'RUNNING' ? 'progress' : 'pending'} className="mt-0.5 h-4 w-4 shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className={s.state === 'PENDING' || s.state === 'SKIPPED' ? 'text-muted' : 'text-ink'}>{s.label}</span>
+              {s.detail && <span className={`block text-xs ${s.state === 'FAILED' ? 'text-fail' : s.state === 'WARNING' ? 'text-warn' : 'text-muted'} ${s.state === 'DONE' ? 'truncate' : ''}`} title={s.detail}>{s.detail}</span>}
+            </span>
+            <span className={`shrink-0 text-xs font-bold ${s.state === 'DONE' ? 'text-pass' : s.state === 'WARNING' ? 'text-warn' : s.state === 'FAILED' ? 'text-fail' : s.state === 'RUNNING' ? 'text-brand' : 'text-muted'}`}>{STEP_WORD[s.state]}</span>
+          </li>
+        ))}
+        {!steps.length && (
+          <li className="flex items-center gap-2 text-muted">
+            <StatusIcon tone="progress" className="h-4 w-4" /> {started ? 'Starting…' : 'Waiting…'}
+          </li>
+        )}
+      </ul>
       <div className="mt-4">
         {failed ? (
           <Callout tone="fail" title="NxGen was not installed.">

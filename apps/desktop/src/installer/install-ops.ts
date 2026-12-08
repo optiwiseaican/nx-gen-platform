@@ -618,6 +618,15 @@ export class Installation implements InstallOps {
         return `Licensing service: ${status.kind === 'VERIFIED' ? 'active' : status.kind === 'NOT_ACTIVE' ? 'waiting for activation' : `rejected (${status.errorCode})`}`;
       }),
       ...(report?.checks ?? []).map((c): VerificationItem => ({ label: c.label, status: c.status, method: "The NxGen service's own installation check (installation-report.json)", expected: 'PASS', actual: c.detail || c.status, ...(c.detail ? { detail: c.detail } : {}) })),
+      ...(this.o.existing?.platformInstanceId
+        ? [
+            await item('Platform Instance kept by the upgrade', 'The identity in installation-report.json compared with the one read before the upgrade', this.o.existing.platformInstanceId, () => {
+              const now = report?.platformInstanceId ?? 'none';
+              if (now !== this.o.existing!.platformInstanceId) throw new Error(`This computer was ${this.o.existing!.platformInstanceId} before the upgrade and is ${now} now: the earlier identity was not found, so the earlier licence does not apply. The records as they were are in ${path.join(this.o.locations.backup, `pre-upgrade-${this.o.installationId}`)}`);
+              return now;
+            }),
+          ]
+        : []),
       ...(report ? [] : [{ label: 'Installation record', status: 'FAIL' as const, method: 'installation-report.json read from the data folder', expected: 'Present', actual: 'Not written', detail: 'installation-report.json was not written' }]),
     ];
 
