@@ -329,6 +329,8 @@ await electronBuilder({
     ...platformConfig,
   },
 });
+// A setup without the manifest cannot be installed from: the build says so here, not the wizard on a lab PC.
+if (target === 'win' && !(manifestWritten && existsSync(join(output, 'win-unpacked', 'manifest.json')))) throw new Error(`The release manifest was not written to ${join(output, 'win-unpacked')}: the setup file in ${output} is incomplete; do not use it.`);
 rmSync(stage, { recursive: true, force: true });
 const ext = target === 'mac' ? '.dmg' : '.exe';
 console.log(`\nBuilt: ${readdirSync(output).filter((f) => f.endsWith(ext)).map((f) => join(output, f)).join(', ')}`);

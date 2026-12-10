@@ -75,7 +75,7 @@ export async function verifyPackage(o: VerifyPackageOptions): Promise<PackageVer
           : { label: 'Digital signature', value: 'Not checked', status: 'INFO', detail: sig.detail };
 
   if (!existsSync(manifestPath)) {
-    const missing: VerificationRow = { label: 'Manifest', value: 'Missing', status: 'FAIL', detail: `${MANIFEST_FILE} is not in the package. The package is incomplete or not an NxGen release.` };
+    const missing: VerificationRow = { label: 'Manifest', value: 'Missing', status: 'FAIL', detail: `${MANIFEST_FILE} is not in ${o.packageDir}. The setup unpacks its files there and removes them when it closes: if NxGen-Setup was started a second time, or the first window was still open, the files of this window were removed. Close every NxGen Smart Installer window, then start NxGen-Setup once. If it happens again, the package is incomplete: get it again from Crescent Scientific.` };
     return {
       publisher: { label: 'Publisher', value: 'Unverified', status: 'FAIL', detail: 'Only a signed manifest names the publisher.' },
       version: { label: 'Installer version', value: PRODUCT_VERSION, status: 'INFO' },
