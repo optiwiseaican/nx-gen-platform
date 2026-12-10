@@ -68,6 +68,13 @@ export interface LicensingStatus {
     restricted: boolean;
     errorCode: LicenseErrorCode | null;
     error: LicenseErrorInfo | null;
+    /** Why a stored licence's hardware binding failed: component names only, never values. */
+    bindingFailure?: {
+      score: number;
+      matched: string[];
+      changed: string[];
+      notRead: string[];
+    } | null;
   };
   warnings: LicenseErrorCode[];
   activation: {
@@ -119,6 +126,7 @@ export class LicensingService implements OnApplicationBootstrap {
   private license: LicensePayload | null = null;
   private licenseText: string | null = null;
   private fingerprintMatch: FingerprintMatch | null = null;
+  private bindingFailure: FingerprintMatch | null = null;
   private lastErrorCode: LicenseErrorCode | null = null;
   private readonly changeListeners = new Set<() => void>();
   /** False until the stored licence has been checked once at start-up. */
@@ -264,6 +272,7 @@ export class LicensingService implements OnApplicationBootstrap {
       const { identity, intact } = this.platform.getIdentity();
       let text: string | null = null;
       let errorCode: LicenseErrorCode | null = null;
+      let failedBinding: FingerprintMatch | null = null;
       if (!identity || !intact)
         errorCode = LicenseErrorCode.PLATFORM_IDENTITY_INVALID;
       else {
@@ -287,6 +296,12 @@ export class LicensingService implements OnApplicationBootstrap {
           });
         } else {
           errorCode = result.errorCode!;
+          failedBinding = result.fingerprint ?? null;
+          // Names only (never values): which parts of the computer no longer answer as at activation.
+          if (result.fingerprint)
+            this.logger.warn(
+              `Stored licence refused (${errorCode}). Hardware binding ${Math.round(result.fingerprint.score * 100)}%: matched [${result.fingerprint.matched.join(', ')}], changed [${result.fingerprint.changed.join(', ')}], not read [${result.fingerprint.missing.join(', ')}]`,
+            );
         }
       }
 
@@ -298,6 +313,8 @@ export class LicensingService implements OnApplicationBootstrap {
               ? LicenseState.EXPIRED
               : LicenseState.ACTIVATION_ERROR;
         this.setState(state, null, errorCode);
+        this.bindingFailure =
+          errorCode === LicenseErrorCode.HARDWARE_CHANGED ? failedBinding : null;
       }
 
       await this.event({
@@ -341,6 +358,7 @@ export class LicensingService implements OnApplicationBootstrap {
     this.lastErrorCode = errorCode;
     this.licenseText = active?.text ?? null;
     this.fingerprintMatch = active?.fingerprint ?? null;
+    this.bindingFailure = null;
     this.checked = true;
     for (const listener of this.changeListeners) listener();
   }
@@ -784,6 +802,14 @@ export class LicensingService implements OnApplicationBootstrap {
           this.store.hasActive(),
         errorCode: this.lastErrorCode,
         error: this.lastErrorCode ? LICENSE_ERRORS[this.lastErrorCode] : null,
+        bindingFailure: this.bindingFailure
+          ? {
+              score: Math.round(this.bindingFailure.score * 100),
+              matched: this.bindingFailure.matched,
+              changed: this.bindingFailure.changed,
+              notRead: this.bindingFailure.missing,
+            }
+          : null,
       },
       warnings: this.warnings,
       activation: {

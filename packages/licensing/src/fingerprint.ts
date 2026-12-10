@@ -129,9 +129,9 @@ export function matchFingerprint(
 // Collection (best effort; every probe may fail and simply yields no value)
 // ---------------------------------------------------------------------------
 
-async function run(file: string, args: string[]): Promise<string> {
+async function run(file: string, args: string[], timeout = 8000): Promise<string> {
   try {
-    const { stdout } = await execFileAsync(file, args, { timeout: 8000, windowsHide: true });
+    const { stdout } = await execFileAsync(file, args, { timeout, windowsHide: true });
     return stdout;
   } catch {
     return '';
@@ -149,21 +149,46 @@ function primaryMac(): string | null {
   return [...new Set(macs)].sort()[0] ?? null;
 }
 
-async function collectWindows(): Promise<RawFingerprint> {
-  const script = [
-    '$ErrorActionPreference="SilentlyContinue"',
-    '$csp=Get-CimInstance Win32_ComputerSystemProduct',
-    '$bb=Get-CimInstance Win32_BaseBoard',
-    '$guid=(Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Cryptography").MachineGuid',
-    '$disk=(Get-Partition -DriveLetter $env:SystemDrive.Substring(0,1) | Get-Disk).SerialNumber',
-    '[pscustomobject]@{systemUuid=$csp.UUID;baseboardSerial=$bb.SerialNumber;osInstallId=$guid;systemDiskSerial=$disk} | ConvertTo-Json -Compress',
-  ].join(';');
-  const out = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
-  try {
-    return JSON.parse(out) as RawFingerprint;
-  } catch {
-    return {};
+/**
+ * How long one Windows probe may take. PowerShell with the CIM and storage commands needs several seconds on
+ * an ordinary lab PC and more inside a Windows service just after the computer started: a probe that is cut
+ * short yields no hardware values at all, and a licence then looks as if the hardware had changed.
+ */
+const WINDOWS_PROBE_TIMEOUT_MS = 60_000;
+
+async function windowsProbe(lines: string[]): Promise<RawFingerprint> {
+  const script = ['$ErrorActionPreference="SilentlyContinue"', ...lines].join(';');
+  // Tried twice: the first PowerShell of a service account can fail while Windows prepares its profile.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const out = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], WINDOWS_PROBE_TIMEOUT_MS);
+    try {
+      const parsed = JSON.parse(out) as RawFingerprint;
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch {
+      /* no answer: try again */
+    }
   }
+  return {};
+}
+
+/**
+ * Two separate probes, so that a slow or refused storage query cannot take the firmware values with it.
+ * The expressions are the ones licences were bound with: changing one changes the value and breaks them.
+ */
+async function collectWindows(): Promise<RawFingerprint> {
+  const [system, disk] = await Promise.all([
+    windowsProbe([
+      '$csp=Get-CimInstance Win32_ComputerSystemProduct',
+      '$bb=Get-CimInstance Win32_BaseBoard',
+      '$guid=(Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Cryptography").MachineGuid',
+      '[pscustomobject]@{systemUuid=$csp.UUID;baseboardSerial=$bb.SerialNumber;osInstallId=$guid} | ConvertTo-Json -Compress',
+    ]),
+    windowsProbe([
+      '$disk=(Get-Partition -DriveLetter $env:SystemDrive.Substring(0,1) | Get-Disk).SerialNumber',
+      '[pscustomobject]@{systemDiskSerial=$disk} | ConvertTo-Json -Compress',
+    ]),
+  ]);
+  return { ...system, systemDiskSerial: disk.systemDiskSerial };
 }
 
 async function collectMac(): Promise<RawFingerprint> {
